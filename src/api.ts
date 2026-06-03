@@ -1,22 +1,66 @@
-const BASE = 'https://rag-platform-backend.onrender.com';
+export const BASE_URL = 'https://rag-platform-backend.onrender.com';
 
-async function request(path: string, opts: RequestInit = {}) {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { 'Accept': 'application/json', ...(opts.headers || {}) },
-    ...opts,
+type JsonRecord = Record<string, unknown>;
+
+async function request<T = JsonRecord>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${BASE_URL}${path}`, {
+    headers: {
+      Accept: 'application/json',
+      ...(options.headers || {}),
+    },
+    ...options,
   });
-  if (!res.ok) {
-    const text = await res.text();
-    let body: any = text;
-    try { body = JSON.parse(text); } catch {}
-    const err = new Error(body?.message || res.statusText || 'Request failed');
-    (err as any).status = res.status;
-    (err as any).body = body;
-    throw err;
+
+  const contentType = response.headers.get('content-type') || '';
+  const payload = contentType.includes('application/json') ? await response.json().catch(() => null) : await response.text();
+
+  if (!response.ok) {
+    const message =
+      (payload && typeof payload === 'object' && 'message' in payload && String((payload as JsonRecord).message)) ||
+      (typeof payload === 'string' && payload) ||
+      response.statusText ||
+      'Request failed';
+
+    throw Object.assign(new Error(message), {
+      status: response.status,
+      body: payload,
+    });
   }
-  const ct = res.headers.get('content-type') || '';
-  if (ct.includes('application/json')) return res.json();
-  return res.text();
+
+  return payload as T;
+}
+
+export function extractAccessToken(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const record = payload as JsonRecord;
+  const candidates = [
+    record.access_token,
+    record.accessToken,
+    record.token,
+    record.jwt,
+    (record.data as JsonRecord | undefined)?.access_token,
+    (record.data as JsonRecord | undefined)?.accessToken,
+    (record.data as JsonRecord | undefined)?.token,
+  ];
+
+  const value = candidates.find((item) => typeof item === 'string' && item.length > 0);
+  return typeof value === 'string' ? value : null;
+}
+
+export function extractApiKey(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const record = payload as JsonRecord;
+  const candidates = [
+    record.api_key,
+    record.apiKey,
+    record.key,
+    (record.data as JsonRecord | undefined)?.api_key,
+    (record.data as JsonRecord | undefined)?.apiKey,
+    (record.data as JsonRecord | undefined)?.key,
+  ];
+
+  const value = candidates.find((item) => typeof item === 'string' && item.length > 0);
+  return typeof value === 'string' ? value : null;
 }
 
 export async function register(email: string, password: string) {
@@ -35,33 +79,37 @@ export async function login(email: string, password: string) {
   });
 }
 
-export async function generateKey(token: string) {
+export async function generateKey(userJwt: string, projectName: string) {
   return request('/api/v1/generate-key', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({}),
+    headers: {
+      Authorization: `Bearer ${userJwt}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ project_name: projectName }),
   });
 }
 
-export async function uploadFile(token: string, file: File) {
-  const fd = new FormData();
-  fd.append('file', file);
-  return fetch(`${BASE}/api/v1/upload`, {
+export async function uploadFile(developerApiKey: string, file: File) {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  return request('/api/v1/upload', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: fd,
-  }).then(async (res) => {
-    if (!res.ok) throw new Error('Upload failed');
-    return res.json();
+    headers: {
+      Authorization: `Bearer ${developerApiKey}`,
+    },
+    body: formData,
   });
 }
 
-export async function chatWithApiKey(apiKey: string, query: string) {
+export async function chat(developerApiKey: string, message: string) {
   return request('/api/v1/chat', {
     method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query }),
+    headers: {
+      Authorization: `Bearer ${developerApiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ message }),
   });
 }
-
-export default { BASE };
