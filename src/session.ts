@@ -2,6 +2,7 @@ import * as api from './api';
 
 const ACCESS_TOKEN = 'user_jwt';
 const REFRESH_TOKEN = 'user_refresh_token';
+export const ACTIVE_PROJECT = 'active_project_id';
 
 export function hasSession() {
   return Boolean(localStorage.getItem(ACCESS_TOKEN));
@@ -16,6 +17,7 @@ export function saveSession(session: api.Session) {
 export function clearSession() {
   localStorage.removeItem(ACCESS_TOKEN);
   localStorage.removeItem(REFRESH_TOKEN);
+  localStorage.removeItem(ACTIVE_PROJECT);
 }
 
 let refreshing: Promise<string> | null = null;

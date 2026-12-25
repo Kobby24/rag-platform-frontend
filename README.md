@@ -23,3 +23,17 @@ npm run dev
 ```bash
 npm run build
 ```
+
+## Test
+
+```bash
+npm test
+```
+
+## Layout
+
+- `src/App.tsx`: login state and the two main views
+- `src/dashboard/`: one file per dashboard card
+- `src/api.ts`: every call to the backend
+- `src/session.ts`: saved login and its renewal
+- `public/`: privacy policy and terms
