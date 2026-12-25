@@ -2,6 +2,21 @@ export const BASE_URL = 'https://rag-platform-backend.onrender.com';
 
 type JsonRecord = Record<string, unknown>;
 
+export type ChatSource = { source: string; page: number | null };
+
+// The backend (FastAPI) puts errors in `detail`: a string, or a list of validation errors.
+function extractErrorMessage(payload: unknown): string | null {
+  if (typeof payload === 'string') return payload.trim() || null;
+  if (!payload || typeof payload !== 'object') return null;
+  const { detail, message } = payload as JsonRecord;
+  if (typeof detail === 'string' && detail) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail.map((item) => (item as JsonRecord | null)?.msg).filter((msg) => typeof msg === 'string');
+    if (messages.length) return messages.join('. ');
+  }
+  return typeof message === 'string' && message ? message : null;
+}
+
 async function request<T = JsonRecord>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${BASE_URL}${path}`, {
     headers: {
@@ -15,11 +30,7 @@ async function request<T = JsonRecord>(path: string, options: RequestInit = {}):
   const payload = contentType.includes('application/json') ? await response.json().catch(() => null) : await response.text();
 
   if (!response.ok) {
-    const message =
-      (payload && typeof payload === 'object' && 'message' in payload && String((payload as JsonRecord).message)) ||
-      (typeof payload === 'string' && payload) ||
-      response.statusText ||
-      'Request failed';
+    const message = extractErrorMessage(payload) || response.statusText || 'Request failed. Please try again.';
 
     throw Object.assign(new Error(message), {
       status: response.status,
@@ -61,6 +72,19 @@ export function extractApiKey(payload: unknown): string | null {
 
   const value = candidates.find((item) => typeof item === 'string' && item.length > 0);
   return typeof value === 'string' ? value : null;
+}
+
+export function extractMessage(payload: unknown): string | null {
+  const message = (payload as JsonRecord | null)?.message;
+  return typeof message === 'string' && message ? message : null;
+}
+
+export function extractSources(payload: unknown): ChatSource[] {
+  const sources = (payload as JsonRecord | null)?.sources;
+  if (!Array.isArray(sources)) return [];
+  return sources
+    .filter((item) => item && typeof item.source === 'string')
+    .map((item) => ({ source: item.source, page: typeof item.page === 'number' ? item.page : null }));
 }
 
 export async function register(email: string, password: string) {
