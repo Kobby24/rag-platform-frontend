@@ -58,22 +58,6 @@ export function extractAccessToken(payload: unknown): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-export function extractApiKey(payload: unknown): string | null {
-  if (!payload || typeof payload !== 'object') return null;
-  const record = payload as JsonRecord;
-  const candidates = [
-    record.api_key,
-    record.apiKey,
-    record.key,
-    (record.data as JsonRecord | undefined)?.api_key,
-    (record.data as JsonRecord | undefined)?.apiKey,
-    (record.data as JsonRecord | undefined)?.key,
-  ];
-
-  const value = candidates.find((item) => typeof item === 'string' && item.length > 0);
-  return typeof value === 'string' ? value : null;
-}
-
 export function extractMessage(payload: unknown): string | null {
   const message = (payload as JsonRecord | null)?.message;
   return typeof message === 'string' && message ? message : null;
@@ -103,14 +87,69 @@ export async function login(email: string, password: string) {
   });
 }
 
-export async function generateKey(userJwt: string, projectName: string) {
-  return request('/api/v1/generate-key', {
+export type Project = { id: string; name: string; apiKey: string; createdAt: string | null };
+export type Session = { accessToken: string; refreshToken: string | null };
+
+export function extractSession(payload: unknown): Session | null {
+  const accessToken = extractAccessToken(payload);
+  if (!accessToken) return null;
+  const refreshToken = (payload as JsonRecord).refresh_token;
+  return { accessToken, refreshToken: typeof refreshToken === 'string' ? refreshToken : null };
+}
+
+export function isUnauthorized(error: unknown): boolean {
+  return (error as { status?: number } | null)?.status === 401;
+}
+
+export async function refreshSession(refreshToken: string): Promise<Session> {
+  const session = extractSession(
+    await request('/api/auth/refresh', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    }),
+  );
+  if (!session) throw new Error('Login could not be renewed. Please try again.');
+  return session;
+}
+
+export async function listProjects(userJwt: string): Promise<Project[]> {
+  const response = await request<{ projects: { id: string; name: string; api_key: string; created_at: string | null }[] }>(
+    '/api/v1/projects',
+    { headers: { Authorization: `Bearer ${userJwt}` } },
+  );
+  return response.projects.map((item) => ({
+    id: item.id,
+    name: item.name,
+    apiKey: item.api_key,
+    createdAt: item.created_at,
+  }));
+}
+
+export async function createProject(userJwt: string, projectName: string): Promise<Project> {
+  const response = await request<{ id: string; project: string; api_key: string }>('/api/v1/generate-key', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${userJwt}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ project_name: projectName }),
+  });
+  return { id: response.id, name: response.project, apiKey: response.api_key, createdAt: new Date().toISOString() };
+}
+
+export async function replaceKey(userJwt: string, projectId: string): Promise<string> {
+  const response = await request<{ api_key: string }>(`/api/v1/projects/${encodeURIComponent(projectId)}/replace-key`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${userJwt}` },
+  });
+  return response.api_key;
+}
+
+export async function deleteProject(userJwt: string, projectId: string): Promise<void> {
+  await request(`/api/v1/projects/${encodeURIComponent(projectId)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${userJwt}` },
   });
 }
 
