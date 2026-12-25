@@ -54,6 +54,7 @@ type ChatMessage = {
   role: ChatRole;
   content: string;
   pending?: boolean;
+  sources?: api.ChatSource[];
 };
 
 const BASE_URL = api.BASE_URL;
@@ -145,6 +146,7 @@ function App() {
   const [authValues, setAuthValues] = useState({ email: '', password: '' });
   const [authErrors, setAuthErrors] = useState<AuthErrors>({});
   const [authBanner, setAuthBanner] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const [userJwt, setUserJwt] = useState<string | null>(null);
   const [developerApiKey, setDeveloperApiKey] = useState<string | null>(null);
   const [keys, setKeys] = useState<KeyItem[]>([]);
@@ -241,6 +243,7 @@ setAuthMode(mode);
     setAuthOpen(true);
     setAuthErrors({});
     setAuthBanner('');
+    setAuthNotice('');
     setMobileMenuOpen(false);
   };
 
@@ -248,6 +251,7 @@ setAuthMode(mode);
     setAuthOpen(false);
     setAuthErrors({});
     setAuthBanner('');
+    setAuthNotice('');
   };
 
   const requestSignOut = (event: MouseEvent<HTMLElement>) => {
@@ -291,6 +295,7 @@ setUserJwt(null);
   const handleAuthSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setAuthBanner('');
+    setAuthNotice('');
     if (!validateAuth()) {
       return;
     }
@@ -302,8 +307,15 @@ setUserJwt(null);
         : await api.login(authValues.email, authValues.password);
 
       const accessToken = api.extractAccessToken(response);
+      if (!accessToken && authMode === 'signup') {
+        // The account exists but the email must be verified before logging in.
+        setAuthMode('login');
+        setAuthValues((current) => ({ ...current, password: '' }));
+        setAuthNotice(api.extractMessage(response) || 'Account created. Check your email to verify it, then log in.');
+        return;
+      }
       if (!accessToken) {
-        throw new Error('No access_token returned by the backend.');
+        throw new Error('Login did not complete. Please try again.');
       }
 
       setUserJwt(accessToken);
@@ -313,7 +325,7 @@ setUserJwt(null);
     } catch (error) {
       const message = getAuthMessage(error);
       setAuthBanner(message);
-} finally {
+    } finally {
       setAuthLoading(false);
     }
   };
@@ -427,7 +439,7 @@ return;
         (response && typeof response === 'object' && 'answer' in response && String((response as Record<string, unknown>).answer)) ||
         JSON.stringify(response);
 
-      setChatMessages((current) => current.map((message) => (message.id === pendingId ? { id: pendingId, role: 'assistant', content: reply } : message)));
+      setChatMessages((current) => current.map((message) => (message.id === pendingId ? { id: pendingId, role: 'assistant', content: reply, sources: api.extractSources(response) } : message)));
 } catch (error) {
       const message = getAuthMessage(error);
       setChatMessages((current) => current.map((item) => (item.id === pendingId ? { id: pendingId, role: 'assistant', content: `Request failed: ${message}` } : item)));
@@ -591,7 +603,7 @@ return;
                   Build AI Assistants with Your Data in Minutes.
                 </h1>
                 <p className="mt-6 max-w-2xl text-lg leading-8 text-slate-400 sm:text-xl">
-                  Upload docs, generate a secure API key, and instantly get a REST endpoint that answers from your knowledge base with citations.
+                  Upload docs, generate a secure API key, and instantly get a REST endpoint that answers from your knowledge base and lists its sources.
                 </p>
                 <div className="mt-8 flex flex-col gap-4 sm:flex-row">
                   <button
@@ -772,7 +784,7 @@ Authorization: Bearer sk_live_...
                   <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
                     {[
                       ['Project keys', 'Create a separate API key for each project.'],
-                      ['Citations first', 'Responses reference the exact source chunks used to answer.'],
+                      ['Sources listed', 'Each reply lists the files and pages searched to answer it.'],
                       ['Responsive UI', 'Landing page, modal, and playground all adapt cleanly to mobile.'],
                       ['Smooth transitions', 'Every panel, button, and modal uses consistent motion.'],
                     ].map(([title, copy]) => (
@@ -795,14 +807,13 @@ Authorization: Bearer sk_live_...
                   <pre className="mt-6 overflow-auto rounded-[1.75rem] border border-white/10 bg-black/70 p-5 font-mono text-sm leading-7 text-slate-200">
 {`{
   "reply": "Use Bearer auth with your project key.",
-  "endpoint": "/api/v1/chat",
-  "payload": {
-    "message": "How do I reset access?"
-  }
+  "sources": [
+    { "source": "API-guide.pdf", "page": 2 }
+  ]
 }`}
                   </pre>
                   <div className="mt-6 flex flex-wrap gap-3">
-                    {['Fast retrieval', 'Secure keys', 'Cited answers'].map((label) => (
+                    {['Fast retrieval', 'Secure keys', 'Listed sources'].map((label) => (
                       <span key={label} className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-sm text-slate-300">
                         {label}
                       </span>
@@ -1064,6 +1075,19 @@ Authorization: Bearer sk_live_...
                             }`}
                           >
                             {message.content}
+                            {message.sources?.length ? (
+                              <div className="mt-3 border-t border-white/10 pt-2 text-xs leading-5 text-slate-400">
+                                <div className="font-semibold text-slate-300">Sources searched</div>
+                                <ul>
+                                  {message.sources.map((item) => (
+                                    <li key={`${item.source}-${item.page}`}>
+                                      {item.source}
+                                      {item.page ? `, page ${item.page}` : ''}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ) : null}
                             
                           </div>
                         </div>
@@ -1076,7 +1100,7 @@ Authorization: Bearer sk_live_...
                           value={chatInput}
                           onChange={(event) => setChatInput(event.target.value)}
                           aria-label="Message"
-                          placeholder="Ask about API auth, citations, or retrieval..."
+                          placeholder="Ask about your documents..."
                           className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-slate-400"
                         />
                         <button
@@ -1198,12 +1222,19 @@ onClick={() => {
                           setAuthMode(mode);
                           setAuthErrors({});
                           setAuthBanner('');
+                          setAuthNotice('');
                         }}
                         className={`rounded-xl px-4 py-3 text-sm font-semibold pressable ${authMode === mode ? 'bg-teal text-white shadow-glow' : 'text-slate-400 hover:text-white'}`}
                       >
                         {mode === 'signup' ? 'Sign Up' : 'Log In'}
                       </button>
                     ))}
+                  </div>
+
+                  <div role="status">
+                    {authNotice ? (
+                      <div className="mt-6 rounded-2xl border border-teal/40 bg-teal/10 px-4 py-3 text-sm leading-6 text-teal-light">{authNotice}</div>
+                    ) : null}
                   </div>
 
                   <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
