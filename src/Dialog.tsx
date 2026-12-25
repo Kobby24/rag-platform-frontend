@@ -64,7 +64,7 @@ export function Dialog({ open, onClose, labelledBy, trigger, backgroundRef, init
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
           className="dialog-scrim fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-black/70 backdrop-blur-md"
           onClick={onClose}
         >
