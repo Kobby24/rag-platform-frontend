@@ -27,6 +27,7 @@ import {
 import { FormEvent, MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './api';
 import { Dialog } from './Dialog';
+import { clearSession, hasSession, saveSession, withSession } from './session';
 
 type AuthMode = 'signup' | 'login';
 type ViewMode = 'landing' | 'dashboard';
@@ -42,12 +43,8 @@ type Toast = {
 
 type AuthErrors = Partial<Record<'email' | 'password', string>>;
 
-type KeyItem = {
-  id: number;
-  projectName: string;
-  apiKey: string;
-  createdAt: string;
-};
+type ProjectsStatus = 'loading' | 'ready' | 'error';
+type ProjectAction = { kind: 'replace' | 'delete'; project: api.Project };
 
 type ChatMessage = {
   id: number;
@@ -58,9 +55,9 @@ type ChatMessage = {
 };
 
 const BASE_URL = api.BASE_URL;
-const USER_JWT_STORAGE_KEY = 'user_jwt';
-const DEVELOPER_KEY_STORAGE_KEY = 'developer_api_key';
-const ACTIVE_KEYS_STORAGE_KEY = 'developer_api_keys';
+const ACTIVE_PROJECT_STORAGE_KEY = 'active_project_id';
+// Older versions kept API keys in the browser. They now come from the account.
+const OLD_KEY_STORAGE = ['developer_api_key', 'developer_api_keys'];
 
 const navItems = [
   { label: 'How It Works', href: '#how-it-works' },
@@ -89,7 +86,7 @@ const steps = [
 const demoQuestions = [
   {
     question: 'How do I get an API key?',
-    answer: 'Create an account, name your project in the dashboard, and choose Generate API Key.',
+    answer: 'Create an account, enter a project name in the dashboard, and choose Create Project.',
   },
   {
     question: 'Which files can I upload?',
@@ -117,17 +114,8 @@ const starterMessages: ChatMessage[] = [
   },
 ];
 
-function safeJsonParse<T>(value: string | null, fallback: T): T {
-  if (!value) return fallback;
-  try {
-    return JSON.parse(value) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 function maskKey(value: string) {
-  if (!value) return 'No developer key yet';
+  if (!value) return 'No project yet';
   if (value.length <= 10) return `${value.slice(0, 4)}...`;
   return `${value.slice(0, 10)}...${value.slice(-4)}`;
 }
@@ -138,7 +126,7 @@ function getAuthMessage(error: unknown) {
 }
 
 function App() {
-  const [viewMode, setViewMode] = useState<ViewMode>('landing');
+  const [viewMode, setViewMode] = useState<ViewMode>(() => (hasSession() ? 'dashboard' : 'landing'));
   const [authOpen, setAuthOpen] = useState(false);
   const [authMode, setAuthMode] = useState<AuthMode>('signup');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -147,10 +135,17 @@ function App() {
   const [authErrors, setAuthErrors] = useState<AuthErrors>({});
   const [authBanner, setAuthBanner] = useState('');
   const [authNotice, setAuthNotice] = useState('');
-  const [userJwt, setUserJwt] = useState<string | null>(null);
-  const [developerApiKey, setDeveloperApiKey] = useState<string | null>(null);
-  const [keys, setKeys] = useState<KeyItem[]>([]);
-  const [projectName, setProjectName] = useState('Acme AI Assistant');
+  const [signedIn, setSignedIn] = useState(hasSession);
+  const [projects, setProjects] = useState<api.Project[]>([]);
+  const [projectsStatus, setProjectsStatus] = useState<ProjectsStatus>('loading');
+  const [projectsError, setProjectsError] = useState('');
+  const [activeProjectId, setActiveProjectId] = useState(() => localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY));
+  const [projectAction, setProjectAction] = useState<ProjectAction | null>(null);
+  const [actionOpen, setActionOpen] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [projectName, setProjectName] = useState('');
+  const [projectNameError, setProjectNameError] = useState('');
   const [keyLoading, setKeyLoading] = useState(false);
   const [revealKeys, setRevealKeys] = useState(false);
   const [uploadLoading, setUploadLoading] = useState(false);
@@ -162,67 +157,62 @@ function App() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [demoIndex, setDemoIndex] = useState(0);
-  const [signOutOpen, setSignOutOpen] = useState(false);
   const [dialogTrigger, setDialogTrigger] = useState<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const emailInputRef = useRef<HTMLInputElement | null>(null);
-  const cancelSignOutRef = useRef<HTMLButtonElement | null>(null);
+  const cancelActionRef = useRef<HTMLButtonElement | null>(null);
   const chatLogRef = useRef<HTMLDivElement | null>(null);
   const messageIdRef = useRef(3);
-  const keyIdRef = useRef(1);
+  // Changes on every sign in and sign out, so late replies for an earlier session are ignored.
+  const sessionIdRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    const storedJwt = localStorage.getItem(USER_JWT_STORAGE_KEY);
-    const storedKey = localStorage.getItem(DEVELOPER_KEY_STORAGE_KEY);
-    const storedKeys = safeJsonParse<KeyItem[]>(localStorage.getItem(ACTIVE_KEYS_STORAGE_KEY), []);
+  const activeProject = projects.find((item) => item.id === activeProjectId) ?? projects[0] ?? null;
+  const developerApiKey = activeProject?.apiKey ?? null;
+  const currentProjectId = activeProject?.id ?? null;
+  const currentProjectIdRef = useRef(currentProjectId);
+  currentProjectIdRef.current = currentProjectId;
 
-    if (storedJwt) setUserJwt(storedJwt);
-    if (storedKey) setDeveloperApiKey(storedKey);
-    if (storedKeys.length) {
-      setKeys(storedKeys);
-      keyIdRef.current = storedKeys.length + 1;
+  const loadProjects = async () => {
+    const sessionId = sessionIdRef.current;
+    setProjectsStatus('loading');
+    setProjectsError('');
+    try {
+      const loaded = await withSession(api.listProjects);
+      if (sessionId !== sessionIdRef.current) return;
+      setProjects(loaded);
+      setProjectsStatus('ready');
+      OLD_KEY_STORAGE.forEach((name) => localStorage.removeItem(name));
+    } catch (error) {
+      if (sessionId !== sessionIdRef.current) return;
+      if (handleExpiredSession(error)) return;
+      setProjectsError(getAuthMessage(error));
+      setProjectsStatus('error');
     }
-
-    if (storedJwt) setViewMode('dashboard');
-  }, []);
+  };
 
   useEffect(() => {
-    if (userJwt) {
-      localStorage.setItem(USER_JWT_STORAGE_KEY, userJwt);
-    } else {
-      localStorage.removeItem(USER_JWT_STORAGE_KEY);
-    }
-  }, [userJwt]);
+    if (signedIn) void loadProjects();
+  }, [signedIn]);
 
   useEffect(() => {
-    if (developerApiKey) {
-      localStorage.setItem(DEVELOPER_KEY_STORAGE_KEY, developerApiKey);
-    } else {
-      localStorage.removeItem(DEVELOPER_KEY_STORAGE_KEY);
-    }
-  }, [developerApiKey]);
+    if (currentProjectId) localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, currentProjectId);
+  }, [currentProjectId]);
 
+  // Each project has its own documents, so start fresh when the project changes.
   useEffect(() => {
-    localStorage.setItem(ACTIVE_KEYS_STORAGE_KEY, JSON.stringify(keys));
-  }, [keys]);
-
-  useEffect(() => {
-    if (!developerApiKey && keys.length > 0) {
-      setDeveloperApiKey(keys[0].apiKey);
-    }
-  }, [developerApiKey, keys]);
+    setChatMessages(starterMessages);
+    setChatLoading(false);
+    setUploadLoading(false);
+    setUploadMessage('');
+    setUploadError('');
+  }, [currentProjectId]);
 
   useEffect(() => {
     const log = chatLogRef.current;
     if (log) log.scrollTop = log.scrollHeight;
   }, [chatMessages]);
-
-  const activeKeyItem = useMemo(
-    () => keys.find((item) => item.apiKey === developerApiKey) || null,
-    [developerApiKey, keys],
-  );
 
   const addToast = (tone: ToastTone, title: string, message: string) => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -239,7 +229,7 @@ function App() {
 
   const openAuth = (mode: AuthMode, event: MouseEvent<HTMLElement>) => {
     rememberTrigger(event);
-setAuthMode(mode);
+    setAuthMode(mode);
     setAuthOpen(true);
     setAuthErrors({});
     setAuthBanner('');
@@ -254,30 +244,43 @@ setAuthMode(mode);
     setAuthNotice('');
   };
 
-  const requestSignOut = (event: MouseEvent<HTMLElement>) => {
-    if (keys.length === 0) {
-      signOut();
-      return;
-    }
-    rememberTrigger(event);
+  const endSession = () => {
+    sessionIdRef.current += 1;
+    clearSession();
+    localStorage.removeItem(ACTIVE_PROJECT_STORAGE_KEY);
+    OLD_KEY_STORAGE.forEach((name) => localStorage.removeItem(name));
+    setSignedIn(false);
+    setProjects([]);
+    setActiveProjectId(null);
+    setProjectsStatus('loading');
+    setActionOpen(false);
+    setActionLoading(false);
+    setKeyLoading(false);
     setMobileMenuOpen(false);
-    setSignOutOpen(true);
+    setRevealKeys(false);
+    setProjectName('');
+    setProjectNameError('');
+    setChatInput('How do I call the API with my key?');
+    setAuthValues({ email: '', password: '' });
+    setViewMode('landing');
   };
 
   const signOut = () => {
-    setSignOutOpen(false);
-    setMobileMenuOpen(false);
-    setRevealKeys(false);
-    setUploadMessage('');
-    setUploadError('');
-setUserJwt(null);
-    setDeveloperApiKey(null);
-    setKeys([]);
-    setChatMessages(starterMessages);
-    setChatInput('How do I call the API with my key?');
-    setProjectName('Acme AI Assistant');
-    setViewMode('landing');
-    addToast('info', 'Signed out', 'Your session and saved keys were removed from this browser.');
+    endSession();
+    addToast('info', 'Signed out', 'Your projects will be here when you log back in.');
+  };
+
+  // Returns true if the login had expired and the user was sent to log in again.
+  const handleExpiredSession = (error: unknown) => {
+    if (!api.isUnauthorized(error)) return false;
+    endSession();
+    setDialogTrigger(null);
+    setAuthMode('login');
+    setAuthErrors({});
+    setAuthBanner('');
+    setAuthNotice('Your session has expired. Please log in again.');
+    setAuthOpen(true);
+    return true;
   };
 
   const validateAuth = () => {
@@ -306,19 +309,22 @@ setUserJwt(null);
         ? await api.register(authValues.email, authValues.password)
         : await api.login(authValues.email, authValues.password);
 
-      const accessToken = api.extractAccessToken(response);
-      if (!accessToken && authMode === 'signup') {
+      const session = api.extractSession(response);
+      if (!session && authMode === 'signup') {
         // The account exists but the email must be verified before logging in.
         setAuthMode('login');
         setAuthValues((current) => ({ ...current, password: '' }));
         setAuthNotice(api.extractMessage(response) || 'Account created. Check your email to verify it, then log in.');
         return;
       }
-      if (!accessToken) {
+      if (!session) {
         throw new Error('Login did not complete. Please try again.');
       }
 
-      setUserJwt(accessToken);
+      sessionIdRef.current += 1;
+      saveSession(session);
+      setAuthValues({ email: '', password: '' });
+      setSignedIn(true);
       setViewMode('dashboard');
       setAuthOpen(false);
       addToast('success', authMode === 'signup' ? 'Registration complete' : 'Login successful', 'You are now in your dashboard.');
@@ -330,47 +336,69 @@ setUserJwt(null);
     }
   };
 
-  const handleGenerateKey = async (event: FormEvent<HTMLFormElement>) => {
+  const handleCreateProject = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!userJwt) {
-      addToast('error', 'Missing session', 'Login is required before generating an API key.');
+    const name = projectName.trim();
+    if (!name) {
+      setProjectNameError('Enter a project name.');
       return;
     }
 
-    if (!projectName.trim()) {
-      addToast('error', 'Project name required', 'Enter a project name before generating a key.');
-      return;
-    }
-
+    const sessionId = sessionIdRef.current;
+    setProjectNameError('');
     setKeyLoading(true);
     try {
-      const response = await api.generateKey(userJwt, projectName.trim());
-      const apiKey = api.extractApiKey(response);
-      if (!apiKey) {
-        throw new Error('No api_key returned by the backend.');
-      }
-
-      const nextKey: KeyItem = {
-        id: keyIdRef.current++,
-        projectName: projectName.trim(),
-        apiKey,
-        createdAt: new Date().toISOString(),
-      };
-
-      setKeys((current) => [nextKey, ...current.filter((item) => item.apiKey !== apiKey)]);
-      setDeveloperApiKey(apiKey);
-      addToast('success', 'API key generated', 'The new key is now active for uploads and the playground.');
+      const project = await withSession((token) => api.createProject(token, name));
+      if (sessionId !== sessionIdRef.current) return;
+      setProjects((current) => [project, ...current]);
+      setActiveProjectId(project.id);
+      setProjectName('');
+      addToast('success', 'Project created', `${project.name} is now in use for uploads and chat.`);
     } catch (error) {
-      const message = getAuthMessage(error);
-      addToast('error', 'Key generation failed', message);
+      if (sessionId !== sessionIdRef.current || handleExpiredSession(error)) return;
+      setProjectNameError(getAuthMessage(error));
     } finally {
-      setKeyLoading(false);
+      if (sessionId === sessionIdRef.current) setKeyLoading(false);
     }
   };
 
-  const selectKey = (apiKey: string) => {
-    setDeveloperApiKey(apiKey);
-};
+  const openProjectAction = (kind: ProjectAction['kind'], project: api.Project, event: MouseEvent<HTMLElement>) => {
+    setDialogTrigger(event.currentTarget);
+    setProjectAction({ kind, project });
+    setActionError('');
+    setActionOpen(true);
+  };
+
+  const closeProjectAction = () => {
+    if (!actionLoading) setActionOpen(false);
+  };
+
+  const confirmProjectAction = async () => {
+    if (!projectAction || actionLoading) return;
+    const { kind, project } = projectAction;
+    const sessionId = sessionIdRef.current;
+    setActionLoading(true);
+    setActionError('');
+    try {
+      if (kind === 'replace') {
+        const apiKey = await withSession((token) => api.replaceKey(token, project.id));
+        if (sessionId !== sessionIdRef.current) return;
+        setProjects((current) => current.map((item) => (item.id === project.id ? { ...item, apiKey } : item)));
+        addToast('success', 'Key replaced', `${project.name} has a new key. The old one no longer works.`);
+      } else {
+        await withSession((token) => api.deleteProject(token, project.id));
+        if (sessionId !== sessionIdRef.current) return;
+        setProjects((current) => current.filter((item) => item.id !== project.id));
+        addToast('success', 'Project deleted', `${project.name} and its documents were deleted.`);
+      }
+      setActionOpen(false);
+    } catch (error) {
+      if (sessionId !== sessionIdRef.current || handleExpiredSession(error)) return;
+      setActionError(getAuthMessage(error));
+    } finally {
+      if (sessionId === sessionIdRef.current) setActionLoading(false);
+    }
+  };
 
   const copyText = async (text: string, message: string) => {
     try {
@@ -384,15 +412,16 @@ setUserJwt(null);
   const uploadDocument = async (file: File | null) => {
     if (!file) return;
     if (!developerApiKey) {
-      setUploadError('Generate or select an API key before uploading.');
-return;
+      setUploadError('Create a project before uploading.');
+      return;
     }
 
     if (!/\.(pdf|txt|json|md)$/i.test(file.name)) {
       setUploadError('Only PDF, TXT, JSON, and MD files are accepted.');
-return;
+      return;
     }
 
+    const projectId = currentProjectId;
     setUploadLoading(true);
     setUploadError('');
     setUploadMessage('Uploading and chunking document...');
@@ -402,14 +431,15 @@ return;
       const message =
         (response && typeof response === 'object' && 'message' in response && String((response as Record<string, unknown>).message)) ||
         'Document ingested successfully.';
+      if (projectId !== currentProjectIdRef.current) return;
       setUploadMessage(message);
-} catch (error) {
+    } catch (error) {
+      if (projectId !== currentProjectIdRef.current) return;
       const message = getAuthMessage(error);
       setUploadError(message);
       setUploadMessage('');
-} finally {
-      setUploadLoading(false);
-      setDragActive(false);
+    } finally {
+      if (projectId === currentProjectIdRef.current) setUploadLoading(false);
     }
   };
 
@@ -420,7 +450,7 @@ return;
     if (!trimmed || chatLoading) return;
 
     if (!developerApiKey) {
-      addToast('error', 'Missing developer key', 'Generate an API key before using the playground.');
+      addToast('error', 'No project yet', 'Create a project before using the chat.');
       return;
     }
 
@@ -429,6 +459,7 @@ return;
     setChatInput('');
     setChatLoading(true);
 
+    const projectId = currentProjectId;
     const pendingId = messageIdRef.current++;
     setChatMessages((current) => [...current, { id: pendingId, role: 'assistant', content: 'Thinking…', pending: true }]);
 
@@ -440,11 +471,11 @@ return;
         JSON.stringify(response);
 
       setChatMessages((current) => current.map((message) => (message.id === pendingId ? { id: pendingId, role: 'assistant', content: reply, sources: api.extractSources(response) } : message)));
-} catch (error) {
+    } catch (error) {
       const message = getAuthMessage(error);
       setChatMessages((current) => current.map((item) => (item.id === pendingId ? { id: pendingId, role: 'assistant', content: `Request failed: ${message}` } : item)));
-} finally {
-      setChatLoading(false);
+    } finally {
+      if (projectId === currentProjectIdRef.current) setChatLoading(false);
     }
   };
 
@@ -499,7 +530,7 @@ return;
           ) : (
             <div className="hidden items-center gap-3 md:flex">
               <button
-                onClick={requestSignOut}
+                onClick={signOut}
                 className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-sm text-white pressable hover:border-coral hover:bg-white/5"
               >
                 <LogOut className="h-4 w-4" />
@@ -572,7 +603,7 @@ return;
               ) : (
                 <div className="flex flex-col gap-3">
                   <button
-                    onClick={requestSignOut}
+                    onClick={signOut}
                     className="rounded-2xl border border-white/10 px-4 py-3 text-left text-sm text-slate-200 pressable hover:border-coral hover:bg-white/5"
                   >
                     Sign Out
@@ -837,24 +868,24 @@ Authorization: Bearer sk_live_...
                   <Database className="h-4 w-4" /> Developer dashboard
                 </div>
                 <h1 className="mt-5 text-4xl font-black tracking-tight text-white sm:text-5xl">
-                  Manage keys, ingest documents, and test your RAG API.
+                  Manage projects, ingest documents, and test your RAG API.
                 </h1>
                 <p className="mt-4 max-w-2xl text-lg leading-8 text-slate-400">
-                  Create an API key for each project. The key in use powers uploads and the chat console.
+                  Each project has its own documents and API key. The project in use powers uploads and chat.
                 </p>
               </div>
             </section>
 
             <section className="grid grid-cols-1 gap-4 md:grid-cols-4">
               {[
-                ['Session', userJwt ? 'Active' : 'Signed out'],
-                ['API Keys', String(keys.length)],
-                ['Active Key', developerApiKey ? 'Ready' : 'None'],
+                ['Session', 'Active'],
+                ['Projects', projectsStatus === 'ready' ? String(projects.length) : '–'],
+                ['In use', activeProject?.name ?? 'None'],
                 ['Upload', uploadStatus],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-[1.75rem] border border-white/10 bg-deep-slate/80 p-5 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="text-sm text-slate-400">{label}</div>
-                  <div className="mt-2 text-2xl font-bold text-white">{value}</div>
+                  <div className="mt-2 truncate text-2xl font-bold text-white" title={value}>{value}</div>
                 </div>
               ))}
             </section>
@@ -864,8 +895,8 @@ Authorization: Bearer sk_live_...
                 <div className="rounded-[2rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">API Key Management</div>
-                      <h2 className="mt-1 text-2xl font-semibold text-white">Generate a project key</h2>
+                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">New project</div>
+                      <h2 className="mt-1 text-2xl font-semibold text-white">Create a project</h2>
                     </div>
                     <button
                       onClick={() => setRevealKeys((current) => !current)}
@@ -876,16 +907,23 @@ Authorization: Bearer sk_live_...
                     </button>
                   </div>
 
-                  <form onSubmit={handleGenerateKey} className="mt-5 space-y-4">
+                  <form onSubmit={handleCreateProject} className="mt-5 space-y-4">
                     <div>
                       <label htmlFor="project-name" className="mb-2 block text-sm text-slate-300">Project Name</label>
                       <input
                         id="project-name"
                         value={projectName}
-                        onChange={(event) => setProjectName(event.target.value)}
+                        onChange={(event) => {
+                          setProjectName(event.target.value);
+                          setProjectNameError('');
+                        }}
+                        maxLength={80}
+                        aria-invalid={Boolean(projectNameError)}
+                        aria-describedby={projectNameError ? 'project-name-error' : undefined}
                         className="w-full rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition-[border-color,background-color,box-shadow] duration-150 placeholder:text-slate-400 focus:border-teal focus:shadow-glow"
                         placeholder="Acme AI Assistant"
                       />
+                      {projectNameError ? <p id="project-name-error" role="alert" className="mt-2 text-sm text-coral">{projectNameError}</p> : null}
                     </div>
                     <button
                       type="submit"
@@ -893,12 +931,12 @@ Authorization: Bearer sk_live_...
                       className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-teal px-4 py-3.5 text-base font-semibold text-white shadow-glow pressable hover:bg-teal-dark disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {keyLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                      {keyLoading ? 'Generating...' : 'Generate API Key'}
+                      {keyLoading ? 'Creating...' : 'Create Project'}
                     </button>
                   </form>
 
                   <div className="mt-5 rounded-2xl border border-white/10 bg-black/40 p-4">
-                    <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Active Developer Key</div>
+                    <div className="text-xs uppercase tracking-[0.08em] break-words text-slate-400">{activeProject ? `API key for ${activeProject.name}` : 'API key'}</div>
                     <div className="mt-3 flex flex-wrap items-center gap-3">
                       <code className="font-mono text-sm text-white break-all">{currentKeyDisplay}</code>
                       <button
@@ -918,9 +956,10 @@ Authorization: Bearer sk_live_...
                     <div>
                       <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Knowledge Base Ingestion</div>
                       <h2 className="mt-1 text-2xl font-semibold text-white">Upload and chunk documents</h2>
+                      {activeProject ? <p className="mt-1 break-words text-sm text-slate-400">Adding to {activeProject.name}</p> : null}
                     </div>
                     <div className={`rounded-full px-3 py-1 text-xs ${uploadLoading ? 'bg-amber/20 text-amber' : 'bg-teal/20 text-teal-light'}`}>
-                      {uploadLoading ? 'Uploading...' : 'Ready'}
+                      {uploadLoading ? 'Uploading...' : activeProject ? 'Ready' : 'Create a project first'}
                     </div>
                   </div>
 
@@ -997,56 +1036,67 @@ Authorization: Bearer sk_live_...
                 <div className="rounded-[2rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Active Keys</div>
-                      <h2 className="mt-1 text-2xl font-semibold text-white">Key table</h2>
+                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Your account</div>
+                      <h2 className="mt-1 text-2xl font-semibold text-white">Projects</h2>
                     </div>
-                    <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300">{keys.length} saved</div>
+                    <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300">{projects.length} saved</div>
                   </div>
 
-                  <div className="mt-5 overflow-x-auto rounded-2xl border border-white/10">
-                    <table className="min-w-full divide-y divide-white/10 text-left text-sm">
-                      <thead className="bg-black/40 text-slate-400">
-                        <tr>
-                          <th className="px-4 py-3 font-medium">Project</th>
-                          <th className="px-4 py-3 font-medium">API Key</th>
-                          <th className="px-4 py-3 font-medium">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/10 bg-black/20">
-                        {keys.length === 0 ? (
-                          <tr>
-                            <td className="px-4 py-4 text-slate-400" colSpan={3}>
-                              No active keys yet.
-                            </td>
-                          </tr>
-                        ) : (
-                          keys.map((item) => (
-                            <tr key={item.id} className={item.apiKey === developerApiKey ? 'bg-teal/5' : ''}>
-                              <td className="px-4 py-4 text-white">{item.projectName}</td>
-                              <td className="px-4 py-4 font-mono text-slate-300">{revealKeys ? item.apiKey : maskKey(item.apiKey)}</td>
-                              <td className="px-4 py-4">
-                                <div className="flex items-center gap-2 whitespace-nowrap">
-                                  <button
-                                    onClick={() => selectKey(item.apiKey)}
-                                    disabled={item.apiKey === developerApiKey}
-                                    className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 pressable hover:border-teal/50 disabled:cursor-default disabled:border-teal/60 disabled:text-teal-light"
-                                  >
-                                    {item.apiKey === developerApiKey ? 'In use' : 'Use key'}
-                                  </button>
-                                  <button
-                                    onClick={() => copyText(item.apiKey, 'API key copied to clipboard.')}
-                                    className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 pressable hover:border-amber/60"
-                                  >
-                                    Copy
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
+                  {projectsStatus === 'error' ? (
+                    <div role="alert" className="mt-5 rounded-2xl border border-coral/30 bg-coral/10 px-4 py-4 text-sm text-coral">
+                      <p>Your projects could not be loaded. {projectsError}</p>
+                      <button onClick={() => void loadProjects()} className="pressable mt-3 rounded-full border border-coral/40 px-4 py-2 text-sm text-white hover:bg-white/5">
+                        Try again
+                      </button>
+                    </div>
+                  ) : projects.length === 0 ? (
+                    <p role="status" className="mt-5 rounded-2xl border border-white/10 bg-black/20 px-4 py-4 text-sm text-slate-400">
+                      {projectsStatus === 'loading' ? 'Loading your projects…' : 'No projects yet. Create one above to get started.'}
+                    </p>
+                  ) : (
+                    <ul className="mt-5 divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-black/20">
+                      {projects.map((item) => {
+                        const inUse = item.id === currentProjectId;
+                        return (
+                          <li key={item.id} className={`px-4 py-4 ${inUse ? 'bg-teal/10' : ''}`}>
+                            <div className="break-words font-semibold text-white">{item.name}</div>
+                            <div className="mt-1 break-all font-mono text-sm text-slate-300">{revealKeys ? item.apiKey : maskKey(item.apiKey)}</div>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button
+                                onClick={() => setActiveProjectId(item.id)}
+                                disabled={inUse}
+                                aria-label={inUse ? `${item.name} is in use` : `Use ${item.name}`}
+                                className="pressable rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 hover:border-teal/50 disabled:cursor-default disabled:border-teal/60 disabled:text-teal-light"
+                              >
+                                {inUse ? 'In use' : 'Use'}
+                              </button>
+                              <button
+                                onClick={() => copyText(item.apiKey, 'API key copied to clipboard.')}
+                                aria-label={`Copy key for ${item.name}`}
+                                className="pressable rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 hover:border-teal/50"
+                              >
+                                Copy key
+                              </button>
+                              <button
+                                onClick={(event) => openProjectAction('replace', item, event)}
+                                aria-label={`Replace key for ${item.name}`}
+                                className="pressable rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 hover:border-amber/60"
+                              >
+                                Replace key
+                              </button>
+                              <button
+                                onClick={(event) => openProjectAction('delete', item, event)}
+                                aria-label={`Delete ${item.name}`}
+                                className="pressable rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 hover:border-coral"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </div>
               </div>
 
@@ -1056,10 +1106,11 @@ Authorization: Bearer sk_live_...
                     <div>
                       <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Live API Playground</div>
                       <h2 className="mt-1 text-2xl font-semibold text-white">RAG chat console</h2>
+                      {activeProject ? <p className="mt-1 break-words text-sm text-slate-400">Searching documents in {activeProject.name}</p> : null}
                     </div>
                     <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300">
                       <MessageSquareCode className="h-4 w-4 text-teal-light" />
-                      {chatLoading ? 'Typing...' : 'Ready'}
+                      {chatLoading ? 'Typing...' : activeProject ? 'Ready' : 'No project'}
                     </div>
                   </div>
 
@@ -1153,15 +1204,15 @@ Authorization: Bearer sk_live_...
                     <div className="mt-5 space-y-3 text-sm text-slate-300">
                       <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
                         <span>Session</span>
-                        <span className="font-mono text-white">{userJwt ? 'Active' : 'Signed out'}</span>
+                        <span className="font-mono text-white">Active</span>
                       </div>
                       <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
                         <span>API key</span>
                         <span className="font-mono text-white">{developerApiKey ? 'Ready' : 'None'}</span>
                       </div>
                       <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-                        <span>Selected key</span>
-                        <span className="font-mono text-white">{activeKeyItem ? activeKeyItem.projectName : 'None'}</span>
+                        <span>Project in use</span>
+                        <span className="font-mono text-white">{activeProject?.name ?? 'None'}</span>
                       </div>
                     </div>
                   </div>
@@ -1299,29 +1350,37 @@ initial={{ opacity: 0, y: 12 }}
       </Dialog>
 
       <Dialog
-        open={signOutOpen}
-        onClose={() => setSignOutOpen(false)}
-        labelledBy="sign-out-title"
+        open={actionOpen}
+        onClose={closeProjectAction}
+        labelledBy="project-action-title"
         trigger={dialogTrigger}
         backgroundRef={contentRef}
-        initialFocusRef={cancelSignOutRef}
-        className="relative w-full max-w-md overflow-hidden rounded-[2rem] border border-white/10 bg-deep-slate/95 shadow-[0_30px_120px_rgba(0,0,0,0.8)] p-6 sm:p-8"
+        initialFocusRef={cancelActionRef}
+        className="relative w-full max-w-md overflow-hidden rounded-[2rem] border border-white/10 bg-deep-slate/95 p-6 shadow-[0_30px_120px_rgba(0,0,0,0.8)] sm:p-8"
       >
-        <h2 id="sign-out-title" className="text-2xl font-bold text-white">Sign out and remove your keys?</h2>
+        <h2 id="project-action-title" className="break-words text-2xl font-bold text-white">
+          {projectAction?.kind === 'delete' ? `Delete ${projectAction.project.name}?` : `Replace the key for ${projectAction?.project.name}?`}
+        </h2>
         <p className="mt-3 leading-7 text-slate-300">
-          {keys.length === 1 ? 'Your saved API key' : `Your ${keys.length} saved API keys`} will be removed from this browser, and you can&apos;t view{' '}
-          {keys.length === 1 ? 'it' : 'them'} here again. Copy anything you still need first.
+          {projectAction?.kind === 'delete'
+            ? 'This permanently deletes the project, its API key and all its uploaded documents. Apps using this key will stop working.'
+            : 'The current key stops working straight away, so any app using it will need the new one. Your documents are kept.'}
         </p>
+        {actionError ? <p role="alert" className="mt-4 text-sm text-coral">{actionError}</p> : null}
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-end">
           <button
-            ref={cancelSignOutRef}
-            onClick={() => setSignOutOpen(false)}
+            ref={cancelActionRef}
+            onClick={closeProjectAction}
             className="pressable rounded-full border border-white/15 px-5 py-2 text-sm font-semibold text-white hover:bg-white/5"
           >
             Cancel
           </button>
-          <button onClick={signOut} className="pressable rounded-full bg-coral px-5 py-2 text-sm font-semibold text-black hover:bg-[#ff7f50]">
-            Sign Out
+          <button
+            onClick={() => void confirmProjectAction()}
+            disabled={actionLoading}
+            className="pressable rounded-full bg-coral px-5 py-2 text-sm font-semibold text-black hover:bg-[#ff7f50] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {actionLoading ? 'Please wait...' : projectAction?.kind === 'delete' ? 'Delete Project' : 'Replace Key'}
           </button>
         </div>
       </Dialog>
