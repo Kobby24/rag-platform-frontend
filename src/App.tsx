@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'framer-motion';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import {
   AlertCircle,
   ArrowRight,
@@ -24,8 +24,9 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from './api';
+import { Dialog } from './Dialog';
 
 type AuthMode = 'signup' | 'login';
 type ViewMode = 'landing' | 'dashboard';
@@ -75,7 +76,7 @@ const steps = [
   {
     icon: KeyRound,
     title: 'Generate Secure API Key',
-    description: 'Issue scoped keys instantly so every project gets isolated access and usage control.',
+    description: 'Create a separate key for each project, ready to use straight away.',
   },
   {
     icon: MessageSquareCode,
@@ -83,6 +84,24 @@ const steps = [
     description: 'Call a REST endpoint from any stack and ship AI answers powered by your own data.',
   },
 ];
+
+const demoQuestions = [
+  {
+    question: 'How do I get an API key?',
+    answer: 'Create an account, name your project in the dashboard, and choose Generate API Key.',
+  },
+  {
+    question: 'Which files can I upload?',
+    answer: 'PDF, TXT, JSON, and Markdown (.md) files.',
+  },
+  {
+    question: 'How do I call the API?',
+    answer: 'Send a POST request to /api/v1/chat with your key as a Bearer token and a JSON body containing "message".',
+  },
+];
+
+// Critically damped: settles smoothly without overshoot and can be interrupted.
+const spring = { type: 'spring', bounce: 0, duration: 0.35 } as const;
 
 const starterMessages: ChatMessage[] = [
   {
@@ -140,6 +159,14 @@ function App() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(starterMessages);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [dragActive, setDragActive] = useState(false);
+  const [demoIndex, setDemoIndex] = useState(0);
+  const [signOutOpen, setSignOutOpen] = useState(false);
+  const [dialogTrigger, setDialogTrigger] = useState<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
+  const cancelSignOutRef = useRef<HTMLButtonElement | null>(null);
+  const chatLogRef = useRef<HTMLDivElement | null>(null);
   const messageIdRef = useRef(3);
   const keyIdRef = useRef(1);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -185,6 +212,11 @@ function App() {
     }
   }, [developerApiKey, keys]);
 
+  useEffect(() => {
+    const log = chatLogRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [chatMessages]);
+
   const activeKeyItem = useMemo(
     () => keys.find((item) => item.apiKey === developerApiKey) || null,
     [developerApiKey, keys],
@@ -198,8 +230,14 @@ function App() {
     }, 4200);
   };
 
-  const openAuth = (mode: AuthMode) => {
-    setAuthMode(mode);
+  // Buttons inside the mobile menu unmount when it closes, so use the menu button instead.
+  const rememberTrigger = (event: MouseEvent<HTMLElement>) => {
+    setDialogTrigger(mobileMenuOpen ? menuButtonRef.current : event.currentTarget);
+  };
+
+  const openAuth = (mode: AuthMode, event: MouseEvent<HTMLElement>) => {
+    rememberTrigger(event);
+setAuthMode(mode);
     setAuthOpen(true);
     setAuthErrors({});
     setAuthBanner('');
@@ -212,15 +250,30 @@ function App() {
     setAuthBanner('');
   };
 
+  const requestSignOut = (event: MouseEvent<HTMLElement>) => {
+    if (keys.length === 0) {
+      signOut();
+      return;
+    }
+    rememberTrigger(event);
+    setMobileMenuOpen(false);
+    setSignOutOpen(true);
+  };
+
   const signOut = () => {
-    setUserJwt(null);
+    setSignOutOpen(false);
+    setMobileMenuOpen(false);
+    setRevealKeys(false);
+    setUploadMessage('');
+    setUploadError('');
+setUserJwt(null);
     setDeveloperApiKey(null);
     setKeys([]);
     setChatMessages(starterMessages);
     setChatInput('How do I call the API with my key?');
     setProjectName('Acme AI Assistant');
     setViewMode('landing');
-    addToast('info', 'Signed out', 'Your dashboard session has been cleared.');
+    addToast('info', 'Signed out', 'Your session and saved keys were removed from this browser.');
   };
 
   const validateAuth = () => {
@@ -256,13 +309,11 @@ function App() {
       setUserJwt(accessToken);
       setViewMode('dashboard');
       setAuthOpen(false);
-      addToast('success', authMode === 'signup' ? 'Registration complete' : 'Login successful', 'You are now in the Developer Dashboard.');
+      addToast('success', authMode === 'signup' ? 'Registration complete' : 'Login successful', 'You are now in your dashboard.');
     } catch (error) {
       const message = getAuthMessage(error);
       setAuthBanner(message);
-      setAuthErrors({ email: message });
-      addToast('error', 'Authentication failed', message);
-    } finally {
+} finally {
       setAuthLoading(false);
     }
   };
@@ -307,13 +358,12 @@ function App() {
 
   const selectKey = (apiKey: string) => {
     setDeveloperApiKey(apiKey);
-    addToast('info', 'Active key switched', 'The playground and upload panel now use the selected key.');
-  };
+};
 
-  const copyKey = async (apiKey: string) => {
+  const copyText = async (text: string, message: string) => {
     try {
-      await navigator.clipboard.writeText(apiKey);
-      addToast('success', 'Copied', 'API key copied to clipboard.');
+      await navigator.clipboard.writeText(text);
+      addToast('success', 'Copied', message);
     } catch {
       addToast('error', 'Copy failed', 'Clipboard access was denied by the browser.');
     }
@@ -322,15 +372,13 @@ function App() {
   const uploadDocument = async (file: File | null) => {
     if (!file) return;
     if (!developerApiKey) {
-      setUploadError('Generate or select a developer API key before uploading.');
-      addToast('error', 'Missing developer key', 'Uploads require an active developer API key.');
-      return;
+      setUploadError('Generate or select an API key before uploading.');
+return;
     }
 
     if (!/\.(pdf|txt|json|md)$/i.test(file.name)) {
       setUploadError('Only PDF, TXT, JSON, and MD files are accepted.');
-      addToast('error', 'Invalid file type', 'Use PDF, TXT, JSON, or MD documents.');
-      return;
+return;
     }
 
     setUploadLoading(true);
@@ -343,13 +391,11 @@ function App() {
         (response && typeof response === 'object' && 'message' in response && String((response as Record<string, unknown>).message)) ||
         'Document ingested successfully.';
       setUploadMessage(message);
-      addToast('success', 'Upload complete', message);
-    } catch (error) {
+} catch (error) {
       const message = getAuthMessage(error);
       setUploadError(message);
       setUploadMessage('');
-      addToast('error', 'Upload failed', message);
-    } finally {
+} finally {
       setUploadLoading(false);
       setDragActive(false);
     }
@@ -372,7 +418,7 @@ function App() {
     setChatLoading(true);
 
     const pendingId = messageIdRef.current++;
-    setChatMessages((current) => [...current, { id: pendingId, role: 'assistant', content: 'Thinking...', pending: true }]);
+    setChatMessages((current) => [...current, { id: pendingId, role: 'assistant', content: 'Thinking…', pending: true }]);
 
     try {
       const response = await api.chat(developerApiKey, trimmed);
@@ -382,24 +428,21 @@ function App() {
         JSON.stringify(response);
 
       setChatMessages((current) => current.map((message) => (message.id === pendingId ? { id: pendingId, role: 'assistant', content: reply } : message)));
-      addToast('success', 'Reply received', 'The live backend answered your query.');
-    } catch (error) {
+} catch (error) {
       const message = getAuthMessage(error);
       setChatMessages((current) => current.map((item) => (item.id === pendingId ? { id: pendingId, role: 'assistant', content: `Request failed: ${message}` } : item)));
-      addToast('error', 'Chat failed', message);
-    } finally {
+} finally {
       setChatLoading(false);
     }
   };
 
-  const curlPreview = useMemo(() => {
-    const activeKey = developerApiKey || 'sk_live_your_key_here';
-    const currentMessage = chatInput.trim() || 'Ask a question about your documents';
+  const buildCurl = (key: string) => {
+    const body = JSON.stringify({ message: chatInput.trim() || 'Ask a question about your documents' });
     return `curl -X POST "${BASE_URL}/api/v1/chat" \\
-  -H "Authorization: Bearer ${activeKey}" \\
+  -H "Authorization: Bearer ${key}" \\
   -H "Content-Type: application/json" \\
-  -d '{"message":"${currentMessage.replace(/"/g, '\\"')}"}'`;
-  }, [chatInput, developerApiKey]);
+  -d '${body.replace(/'/g, "'\\''")}'`;
+  };
 
   const requestPayloadPreview = useMemo(
     () => JSON.stringify({ message: chatInput.trim() || 'Ask a question about your documents' }, null, 2),
@@ -408,30 +451,35 @@ function App() {
 
   const currentKeyDisplay = revealKeys && developerApiKey ? developerApiKey : maskKey(developerApiKey || '');
 
+  const curlKey = developerApiKey ? currentKeyDisplay : 'sk_live_your_key_here';
+  const uploadStatus = uploadLoading ? 'Uploading' : uploadError ? 'Failed' : uploadMessage ? 'Complete' : 'Idle';
+
   return (
-    <div className="relative min-h-screen overflow-hidden bg-pure-dark text-white">
+    <MotionConfig reducedMotion="user" transition={spring}>
+    <div className="relative min-h-screen overflow-x-clip bg-pure-dark text-white">
+      <div ref={contentRef}>
       <div className="pointer-events-none absolute inset-0 mask-grid opacity-20" />
       <div className="pointer-events-none absolute inset-x-0 top-0 h-[28rem] bg-radial-soft opacity-90" />
 
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-black/50 backdrop-blur-md">
+      <header className="site-header sticky top-0 z-40 border-b border-white/10 bg-black/50 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <button
-            className="flex items-center gap-3 transition-all duration-300 ease-in-out hover:opacity-90"
-            onClick={() => (viewMode === 'landing' ? window.scrollTo({ top: 0, behavior: 'smooth' }) : setViewMode('dashboard'))}
+            className="flex items-center gap-3 pressable hover:opacity-90"
+            onClick={() => (viewMode === 'landing' ? window.scrollTo({ top: 0 }) : setViewMode('dashboard'))}
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-teal/20 text-teal shadow-glow">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-teal/20 text-teal-light shadow-glow">
               <Sparkles className="h-5 w-5" />
             </div>
             <div className="text-left">
-              <div className="text-sm font-semibold uppercase tracking-[0.3em] text-slate-400">RAG-as-a-Service</div>
-              <div className="text-xs text-slate-500">Developer platform</div>
+              <div className="text-sm font-semibold uppercase tracking-[0.08em] text-slate-400">RAG-as-a-Service</div>
+              <div className="text-xs text-slate-400">Developer platform</div>
             </div>
           </button>
 
           {viewMode === 'landing' ? (
             <nav className="hidden items-center gap-8 md:flex">
               {navItems.map((item) => (
-                <a key={item.label} href={item.href} className="text-sm text-slate-300 transition-all duration-300 ease-in-out hover:text-white">
+                <a key={item.label} href={item.href} className="flex items-center text-sm text-slate-300 pressable hover:text-white">
                   {item.label}
                 </a>
               ))}
@@ -439,8 +487,8 @@ function App() {
           ) : (
             <div className="hidden items-center gap-3 md:flex">
               <button
-                onClick={signOut}
-                className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-sm text-white transition-all duration-300 ease-in-out hover:border-coral hover:bg-white/5"
+                onClick={requestSignOut}
+                className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-sm text-white pressable hover:border-coral hover:bg-white/5"
               >
                 <LogOut className="h-4 w-4" />
                 Sign Out
@@ -451,14 +499,14 @@ function App() {
           {viewMode === 'landing' ? (
             <div className="hidden items-center gap-3 md:flex">
               <button
-                onClick={() => openAuth('login')}
-                className="rounded-full border border-white/15 px-4 py-2 text-sm text-white transition-all duration-300 ease-in-out hover:border-teal/60 hover:bg-white/5"
+                onClick={(event) => openAuth('login', event)}
+                className="rounded-full border border-white/15 px-4 py-2 text-sm text-white pressable hover:border-teal/60 hover:bg-white/5"
               >
                 Log In
               </button>
               <button
-                onClick={() => openAuth('signup')}
-                className="rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white shadow-glow transition-all duration-300 ease-in-out hover:scale-[1.02] hover:bg-[#0b8d7c]"
+                onClick={(event) => openAuth('signup', event)}
+                className="rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white shadow-glow pressable hover:bg-teal-dark"
               >
                 Start Building
               </button>
@@ -466,9 +514,11 @@ function App() {
           ) : null}
 
           <button
-            className="rounded-full border border-white/10 p-2 text-white transition-all duration-300 ease-in-out hover:border-teal/60 hover:bg-white/5 md:hidden"
+            className="inline-flex min-w-11 items-center justify-center rounded-full border border-white/10 p-2 text-white pressable hover:border-teal/60 hover:bg-white/5 md:hidden"
+            ref={menuButtonRef}
             onClick={() => setMobileMenuOpen((current) => !current)}
             aria-label="Toggle navigation menu"
+            aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -489,20 +539,20 @@ function App() {
                       key={item.label}
                       href={item.href}
                       onClick={() => setMobileMenuOpen(false)}
-                      className="rounded-2xl border border-white/10 bg-deep-slate/80 px-4 py-3 text-sm text-slate-200 transition-all duration-300 ease-in-out hover:border-teal/50"
+                      className="rounded-2xl border border-white/10 bg-deep-slate/80 px-4 py-3 text-sm text-slate-200 pressable hover:border-teal/50"
                     >
                       {item.label}
                     </a>
                   ))}
                   <button
-                    onClick={() => openAuth('login')}
-                    className="rounded-2xl border border-white/10 px-4 py-3 text-left text-sm text-slate-200 transition-all duration-300 ease-in-out hover:border-teal/50"
+                    onClick={(event) => openAuth('login', event)}
+                    className="rounded-2xl border border-white/10 px-4 py-3 text-left text-sm text-slate-200 pressable hover:border-teal/50"
                   >
                     Log In
                   </button>
                   <button
-                    onClick={() => openAuth('signup')}
-                    className="rounded-2xl bg-teal px-4 py-3 text-left text-sm font-semibold text-white transition-all duration-300 ease-in-out hover:bg-[#0b8d7c]"
+                    onClick={(event) => openAuth('signup', event)}
+                    className="rounded-2xl bg-teal px-4 py-3 text-left text-sm font-semibold text-white pressable hover:bg-teal-dark"
                   >
                     Start Building
                   </button>
@@ -510,8 +560,8 @@ function App() {
               ) : (
                 <div className="flex flex-col gap-3">
                   <button
-                    onClick={signOut}
-                    className="rounded-2xl border border-white/10 px-4 py-3 text-left text-sm text-slate-200 transition-all duration-300 ease-in-out hover:border-coral hover:bg-white/5"
+                    onClick={requestSignOut}
+                    className="rounded-2xl border border-white/10 px-4 py-3 text-left text-sm text-slate-200 pressable hover:border-coral hover:bg-white/5"
                   >
                     Sign Out
                   </button>
@@ -529,12 +579,11 @@ function App() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.35, ease: 'easeInOut' }}
             className="mx-auto max-w-7xl px-4 pb-24 pt-8 sm:px-6 lg:px-8 lg:pt-14"
           >
-            <section className="grid items-center gap-12 py-10 lg:grid-cols-[1.15fr_0.85fr] lg:py-14">
-              <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, ease: 'easeOut' }} className="relative">
-                <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-teal/20 bg-teal/10 px-4 py-2 text-sm text-teal shadow-glow">
+            <section className="grid grid-cols-1 items-center gap-12 py-10 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:py-14">
+              <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} className="relative">
+                <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-teal/20 bg-teal/10 px-4 py-2 text-sm text-teal-light shadow-glow">
                   <ShieldCheck className="h-4 w-4" />
                   Secure retrieval. Instant developer UX.
                 </div>
@@ -546,26 +595,26 @@ function App() {
                 </p>
                 <div className="mt-8 flex flex-col gap-4 sm:flex-row">
                   <button
-                    onClick={() => openAuth('signup')}
-                    className="group inline-flex items-center justify-center gap-2 rounded-full bg-teal px-6 py-3.5 text-base font-semibold text-white shadow-glow transition-all duration-300 ease-in-out hover:scale-[1.03] hover:bg-[#0b8d7c] hover:shadow-[0_0_0_1px_rgba(10,124,110,0.5),0_0_50px_rgba(10,124,110,0.35)]"
+                    onClick={(event) => openAuth('signup', event)}
+                    className="group inline-flex items-center justify-center gap-2 rounded-full bg-teal px-6 py-3.5 text-base font-semibold text-white shadow-glow pressable hover:bg-teal-dark hover:shadow-[0_0_0_1px_rgba(10,124,110,0.5),0_0_50px_rgba(10,124,110,0.35)]"
                   >
                     Start Building
-                    <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" />
+                    <ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-1" />
                   </button>
                   <a
                     href="#test-drive"
-                    className="inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 px-6 py-3.5 text-base font-semibold text-white transition-all duration-300 ease-in-out hover:border-amber/60 hover:bg-white/10 hover:shadow-glow-amber"
+                    className="inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/5 px-6 py-3.5 text-base font-semibold text-white pressable hover:border-amber/60 hover:bg-white/10 hover:shadow-glow-amber"
                   >
                     Try the Demo
                     <ChevronRight className="h-4 w-4" />
                   </a>
                 </div>
 
-                <div className="mt-10 grid gap-4 sm:grid-cols-3">
+                <div className="mt-10 grid grid-cols-1 gap-4 sm:grid-cols-3">
                   {[
-                    ['99.9%', 'Uptime-ready API'],
-                    ['< 2 min', 'From upload to endpoint'],
-                    ['SOC 2', 'Security-minded design'],
+                    ['4 formats', 'PDF, TXT, JSON, and Markdown'],
+                    ['1 endpoint', 'Chat over plain REST'],
+                    ['Per project', 'A separate key for each app'],
                   ].map(([value, label]) => (
                     <div key={label} className="rounded-3xl border border-white/10 bg-deep-slate/75 p-4 shadow-2xl shadow-black/40 backdrop-blur-sm">
                       <div className="text-2xl font-black text-white">{value}</div>
@@ -575,25 +624,25 @@ function App() {
                 </div>
               </motion.div>
 
-              <motion.div initial={{ opacity: 0, y: 26 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.12, ease: 'easeOut' }} className="relative">
+              <motion.div initial={{ opacity: 0, y: 26 }} animate={{ opacity: 1, y: 0 }} transition={{ ...spring, delay: 0.08 }} className="relative">
                 <div className="absolute -left-4 -top-4 h-24 w-24 rounded-full bg-teal/20 blur-3xl" />
                 <div className="absolute -bottom-4 -right-4 h-24 w-24 rounded-full bg-amber/15 blur-3xl" />
                 <div className="relative overflow-hidden rounded-[2rem] border border-white/10 bg-deep-slate/80 p-5 shadow-[0_25px_120px_rgba(0,0,0,0.65)] backdrop-blur-md">
                   <div className="flex items-center justify-between border-b border-white/10 pb-4">
                     <div>
-                      <div className="text-xs uppercase tracking-[0.28em] text-slate-500">Platform Snapshot</div>
+                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Platform Snapshot</div>
                       <div className="mt-1 text-xl font-semibold text-white">Production-ready RAG API</div>
                     </div>
-                    <div className="rounded-full border border-teal/30 bg-teal/10 px-3 py-1 text-xs text-teal">Live ingestion</div>
+                    <div className="rounded-full border border-teal/30 bg-teal/10 px-3 py-1 text-xs text-teal-light">Example</div>
                   </div>
 
-                  <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                  <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="rounded-3xl border border-white/10 bg-black/40 p-4">
                       <div className="flex items-center gap-3 text-sm text-slate-300">
-                        <Code2 className="h-4 w-4 text-teal" /> REST endpoint
+                        <Code2 className="h-4 w-4 text-teal-light" /> REST endpoint
                       </div>
                       <pre className="mt-4 overflow-auto rounded-2xl border border-white/10 bg-black/60 p-4 font-mono text-sm leading-6 text-slate-200">
-                        <code>{`POST /v1/chat
+                        <code>{`POST /api/v1/chat
 Authorization: Bearer sk_live_...
 
 { "message": "How do I reset access?" }`}</code>
@@ -607,28 +656,19 @@ Authorization: Bearer sk_live_...
                         {['Onboarding.pdf', 'API-guide.json', 'Security.txt'].map((source, index) => (
                           <div key={source} className="flex items-center justify-between rounded-2xl border border-white/10 bg-deep-slate-2/70 px-4 py-3 text-sm text-slate-300">
                             <span>{source}</span>
-                            <span className="text-xs text-slate-500">#{index + 1}</span>
+                            <span className="text-xs text-slate-400">#{index + 1}</span>
                           </div>
                         ))}
                       </div>
                     </div>
                   </div>
 
-                  <div className="mt-4 rounded-3xl border border-teal/15 bg-gradient-to-r from-teal/10 to-amber/10 p-4">
-                    <div className="flex items-center justify-between">
-                      <div className="text-sm text-slate-300">Query latency</div>
-                      <div className="font-mono text-sm text-white">142 ms</div>
-                    </div>
-                    <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
-                      <div className="h-full w-[68%] rounded-full bg-gradient-to-r from-teal to-amber" />
-                    </div>
-                  </div>
-                </div>
+              </div>
               </motion.div>
             </section>
 
-            <section id="how-it-works" className="py-14 lg:py-20">
-              <motion.div initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.3 }} transition={{ duration: 0.6, ease: 'easeOut' }}>
+            <section id="how-it-works" className="scroll-mt-20 py-14 lg:py-20">
+              <motion.div initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.3 }}>
                 <div className="max-w-2xl">
                   <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm text-slate-300">
                     <Sparkles className="h-4 w-4 text-amber" /> How it works
@@ -639,88 +679,88 @@ Authorization: Bearer sk_live_...
                   </p>
                 </div>
 
-                <div className="mt-10 grid gap-5 md:grid-cols-3">
+                <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-3">
                   {steps.map((step, index) => {
                     const Icon = step.icon;
                     return (
-                      <motion.article
+                      <article
                         key={step.title}
-                        whileHover={{ scale: 1.05 }}
-                        transition={{ duration: 0.3, ease: 'easeInOut' }}
-                        className="group rounded-[1.75rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm transition-all duration-300 ease-in-out hover:border-teal/50 hover:shadow-glow"
-                      >
+                        className="group rounded-[1.75rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm"
+>
                         <div className="flex items-center justify-between">
-                          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-teal/20 bg-teal/10 text-teal transition-all duration-300 ease-in-out group-hover:bg-teal/20">
+                          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-teal/20 bg-teal/10 text-teal-light">
                             <Icon className="h-6 w-6" />
                           </div>
-                          <div className="text-sm font-mono text-slate-500">0{index + 1}</div>
+                          <div className="text-sm font-mono text-slate-400">0{index + 1}</div>
                         </div>
                         <h3 className="mt-6 text-xl font-semibold text-white">{step.title}</h3>
                         <p className="mt-3 leading-7 text-slate-400">{step.description}</p>
                         <div className="mt-6 h-px w-full bg-gradient-to-r from-teal/70 via-white/10 to-transparent" />
-                      </motion.article>
+                      </article>
                     );
                   })}
                 </div>
               </motion.div>
             </section>
 
-            <section id="test-drive" className="py-14 lg:py-20">
-              <motion.div initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.25 }} transition={{ duration: 0.6, ease: 'easeOut' }}>
+            <section id="test-drive" className="scroll-mt-20 py-14 lg:py-20">
+              <motion.div initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.25 }}>
                 <div className="max-w-2xl">
                   <div className="inline-flex items-center gap-2 rounded-full border border-amber/20 bg-amber/10 px-4 py-2 text-sm text-amber">
                     <MonitorSmartphone className="h-4 w-4" /> Interactive playground
                   </div>
                   <h2 className="mt-5 text-3xl font-bold tracking-tight text-white sm:text-4xl">Test drive the RAG flow before you ship.</h2>
                   <p className="mt-4 text-lg leading-8 text-slate-400">
-                    Uploading is mocked on the landing page, but the authenticated dashboard connects to the live backend.
+                    Pick a question to see how a chat looks. These are scripted examples. Sign up to ask about your own documents.
                   </p>
                 </div>
 
-                <div className="mt-10 grid gap-5 lg:grid-cols-[0.95fr_1.05fr]">
-                  <div className="rounded-[2rem] border border-white/10 bg-deep-slate/75 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Ingestion panel</div>
-                        <div className="mt-1 text-2xl font-semibold text-white">Drop knowledge files</div>
-                      </div>
-                      <div className="rounded-full bg-teal/20 px-3 py-1 text-xs text-teal">Demo</div>
-                    </div>
-                    <div className="mt-6 rounded-[1.75rem] border border-dashed border-teal/30 bg-black/50 p-8 transition-all duration-300 ease-in-out hover:border-teal/60 hover:bg-black/60">
-                      <div className="mx-auto flex max-w-sm flex-col items-center text-center">
-                        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-teal/15 text-teal shadow-glow">
-                          <UploadCloud className="h-7 w-7" />
-                        </div>
-                        <p className="mt-4 text-lg font-semibold text-white">Secure document dropzone</p>
-                        <p className="mt-2 text-sm leading-7 text-slate-400">PDF, TXT, JSON, docs, or markdown are processed into a source-aware vector index.</p>
-                      </div>
-                    </div>
+                <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]">
+                <div className="rounded-[2rem] border border-white/10 bg-deep-slate/75 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
+                  <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Sample questions</div>
+                  <h3 className="mt-1 text-2xl font-semibold text-white">Pick a question</h3>
+                  <div className="mt-6 space-y-3">
+                    {demoQuestions.map((item, index) => (
+                      <button
+                        key={item.question}
+                        onClick={() => setDemoIndex(index)}
+                        aria-pressed={demoIndex === index}
+                        className={`pressable flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-4 text-left text-base ${
+                          demoIndex === index ? 'border-teal bg-teal/20 text-white' : 'border-white/10 bg-black/40 text-slate-200 hover:border-teal/60'
+                        }`}
+                      >
+                        {item.question}
+                        <ChevronRight className="h-4 w-4 shrink-0 text-teal-light" />
+                      </button>
+                    ))}
                   </div>
+                </div>
 
-                  <div className="flex min-h-[32rem] flex-col rounded-[2rem] border border-white/10 bg-deep-slate/75 shadow-xl shadow-black/30 backdrop-blur-sm">
+                  <div className="flex min-h-[20rem] flex-col rounded-[2rem] border border-white/10 bg-deep-slate/75 shadow-xl shadow-black/30 backdrop-blur-sm">
                     <div className="flex items-center justify-between border-b border-white/10 px-6 py-5">
                       <div>
-                        <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Chat interface</div>
+                        <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Chat interface</div>
                         <div className="mt-1 text-2xl font-semibold text-white">Ask the assistant</div>
                       </div>
-                      <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300">Mocked</div>
+                      <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300">Scripted</div>
                     </div>
-                    <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-                      {starterMessages.map((message) => (
-                        <div key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                          <div className={`max-w-[85%] rounded-3xl px-4 py-3 text-sm leading-7 ${message.role === 'user' ? 'bg-teal text-white shadow-glow' : 'border border-white/10 bg-black/40 text-slate-200'}`}>
-                            {message.content}
-                          </div>
-                        </div>
-                      ))}
+                    <div aria-live="polite" className="flex-1 space-y-4 px-6 py-5">
+                    <div className="flex justify-end">
+                      <div className="max-w-[85%] rounded-3xl bg-teal px-4 py-3 text-sm leading-7 text-white">{demoQuestions[demoIndex].question}</div>
+                    </div>
+                    <motion.div key={demoIndex} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="flex justify-start">
+                      <div className="max-w-[85%] rounded-3xl border border-white/10 bg-black/40 px-4 py-3 text-sm leading-7 text-slate-200">
+                        {demoQuestions[demoIndex].answer}
+                      </div>
+                    </motion.div>
                     </div>
                   </div>
                 </div>
               </motion.div>
             </section>
 
-            <section id="security" className="py-14 lg:py-20">
-              <motion.div initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.2 }} transition={{ duration: 0.6, ease: 'easeOut' }} className="grid gap-5 lg:grid-cols-[1fr_0.9fr]">
+            <section id="security" className="scroll-mt-20 py-14 lg:py-20">
+              <motion.div initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.2 }} className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]">
                 <div className="rounded-[2rem] border border-white/10 bg-deep-slate/75 p-8 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="inline-flex items-center gap-2 rounded-full border border-coral/20 bg-coral/10 px-4 py-2 text-sm text-coral">
                     <ShieldCheck className="h-4 w-4" /> Security built in
@@ -729,9 +769,9 @@ Authorization: Bearer sk_live_...
                   <p className="mt-4 max-w-2xl text-lg leading-8 text-slate-400">
                     Every interaction is tuned for a modern developer workflow: crisp validation, a calm dark UI, and a modal flow that never breaks the page context.
                   </p>
-                  <div className="mt-8 grid gap-4 sm:grid-cols-2">
+                  <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2">
                     {[
-                      ['Scoped API keys', 'Per-project access, revocation, and usage boundaries.'],
+                      ['Project keys', 'Create a separate API key for each project.'],
                       ['Citations first', 'Responses reference the exact source chunks used to answer.'],
                       ['Responsive UI', 'Landing page, modal, and playground all adapt cleanly to mobile.'],
                       ['Smooth transitions', 'Every panel, button, and modal uses consistent motion.'],
@@ -747,7 +787,7 @@ Authorization: Bearer sk_live_...
                 <div className="rounded-[2rem] border border-white/10 bg-gradient-to-br from-teal/15 to-deep-slate/80 p-8 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Developer snippet</div>
+                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Developer snippet</div>
                       <div className="mt-1 text-2xl font-semibold text-white">Ship with one endpoint</div>
                     </div>
                     <div className="rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-slate-300">JSON response</div>
@@ -778,38 +818,28 @@ Authorization: Bearer sk_live_...
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.35, ease: 'easeInOut' }}
             className="mx-auto max-w-7xl px-4 pb-24 pt-8 sm:px-6 lg:px-8 lg:pt-10"
           >
-            <section className="mb-8 grid gap-4 lg:grid-cols-[1.2fr_0.8fr] lg:items-end">
+            <section className="mb-8 max-w-4xl">
               <div>
-                <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-teal/10 px-4 py-2 text-sm text-teal shadow-glow">
-                  <Database className="h-4 w-4" /> Authenticated Developer Dashboard
+                <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-teal/10 px-4 py-2 text-sm text-teal-light shadow-glow">
+                  <Database className="h-4 w-4" /> Developer dashboard
                 </div>
                 <h1 className="mt-5 text-4xl font-black tracking-tight text-white sm:text-5xl">
                   Manage keys, ingest documents, and test your RAG API.
                 </h1>
                 <p className="mt-4 max-w-2xl text-lg leading-8 text-slate-400">
-                  Your `user_jwt` powers dashboard actions. The active `developer_api_key` powers uploads and the chat console.
+                  Create an API key for each project. The key in use powers uploads and the chat console.
                 </p>
-              </div>
-              <div className="flex justify-start lg:justify-end">
-                <button
-                  onClick={signOut}
-                  className="inline-flex items-center gap-2 rounded-full border border-white/15 px-4 py-2 text-sm text-white transition-all duration-300 ease-in-out hover:border-coral hover:bg-white/5"
-                >
-                  <LogOut className="h-4 w-4" />
-                  Sign Out
-                </button>
               </div>
             </section>
 
-            <section className="grid gap-4 md:grid-cols-4">
+            <section className="grid grid-cols-1 gap-4 md:grid-cols-4">
               {[
-                ['Session', userJwt ? 'Active' : 'Missing'],
+                ['Session', userJwt ? 'Active' : 'Signed out'],
                 ['API Keys', String(keys.length)],
                 ['Active Key', developerApiKey ? 'Ready' : 'None'],
-                ['Uploads', uploadMessage || 'Idle'],
+                ['Upload', uploadStatus],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-[1.75rem] border border-white/10 bg-deep-slate/80 p-5 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="text-sm text-slate-400">{label}</div>
@@ -818,17 +848,17 @@ Authorization: Bearer sk_live_...
               ))}
             </section>
 
-            <section className="mt-6 grid gap-5 lg:grid-cols-[0.9fr_1.1fr]">
+            <section className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
               <div className="space-y-5">
                 <div className="rounded-[2rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-xs uppercase tracking-[0.25em] text-slate-500">API Key Management</div>
+                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">API Key Management</div>
                       <h2 className="mt-1 text-2xl font-semibold text-white">Generate a project key</h2>
                     </div>
                     <button
                       onClick={() => setRevealKeys((current) => !current)}
-                      className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-sm text-slate-300 transition-all duration-300 ease-in-out hover:border-teal/50 hover:text-white"
+                      className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-sm text-slate-300 pressable hover:border-teal/50 hover:text-white"
                     >
                       {revealKeys ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       {revealKeys ? 'Hide' : 'Reveal'}
@@ -837,18 +867,19 @@ Authorization: Bearer sk_live_...
 
                   <form onSubmit={handleGenerateKey} className="mt-5 space-y-4">
                     <div>
-                      <label className="mb-2 block text-sm text-slate-300">Project Name</label>
+                      <label htmlFor="project-name" className="mb-2 block text-sm text-slate-300">Project Name</label>
                       <input
+                        id="project-name"
                         value={projectName}
                         onChange={(event) => setProjectName(event.target.value)}
-                        className="w-full rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition-all duration-300 ease-in-out placeholder:text-slate-500 focus:border-teal focus:shadow-glow"
+                        className="w-full rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition-[border-color,background-color,box-shadow] duration-150 placeholder:text-slate-400 focus:border-teal focus:shadow-glow"
                         placeholder="Acme AI Assistant"
                       />
                     </div>
                     <button
                       type="submit"
                       disabled={keyLoading}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-teal px-4 py-3.5 text-base font-semibold text-white shadow-glow transition-all duration-300 ease-in-out hover:bg-[#0b8d7c] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-teal px-4 py-3.5 text-base font-semibold text-white shadow-glow pressable hover:bg-teal-dark disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {keyLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
                       {keyLoading ? 'Generating...' : 'Generate API Key'}
@@ -856,13 +887,13 @@ Authorization: Bearer sk_live_...
                   </form>
 
                   <div className="mt-5 rounded-2xl border border-white/10 bg-black/40 p-4">
-                    <div className="text-xs uppercase tracking-[0.2em] text-slate-500">Active Developer Key</div>
+                    <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Active Developer Key</div>
                     <div className="mt-3 flex flex-wrap items-center gap-3">
                       <code className="font-mono text-sm text-white break-all">{currentKeyDisplay}</code>
                       <button
-                        onClick={() => developerApiKey && copyKey(developerApiKey)}
+                        onClick={() => developerApiKey && copyText(developerApiKey, 'API key copied to clipboard.')}
                         disabled={!developerApiKey}
-                        className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-sm text-slate-200 transition-all duration-300 ease-in-out hover:border-teal/50 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-sm text-slate-200 pressable hover:border-teal/50 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <ClipboardCopy className="h-4 w-4" />
                         Copy
@@ -874,10 +905,10 @@ Authorization: Bearer sk_live_...
                 <div className="rounded-[2rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Knowledge Base Ingestion</div>
+                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Knowledge Base Ingestion</div>
                       <h2 className="mt-1 text-2xl font-semibold text-white">Upload and chunk documents</h2>
                     </div>
-                    <div className={`rounded-full px-3 py-1 text-xs ${uploadLoading ? 'bg-amber/20 text-amber' : 'bg-teal/20 text-teal'}`}>
+                    <div className={`rounded-full px-3 py-1 text-xs ${uploadLoading ? 'bg-amber/20 text-amber' : 'bg-teal/20 text-teal-light'}`}>
                       {uploadLoading ? 'Uploading...' : 'Ready'}
                     </div>
                   </div>
@@ -894,7 +925,7 @@ Authorization: Bearer sk_live_...
                       setDragActive(false);
                       void uploadDocument(event.dataTransfer.files?.[0] || null);
                     }}
-                    className={`mt-5 cursor-pointer rounded-[1.75rem] border border-dashed p-8 text-center transition-all duration-300 ease-in-out ${
+                    className={`mt-5 cursor-pointer rounded-[1.75rem] border border-dashed p-8 text-center transition-[border-color,background-color,box-shadow] duration-150 ${
                       dragActive ? 'border-teal bg-teal/10' : 'border-teal/30 bg-black/40 hover:border-teal/60 hover:bg-black/55'
                     }`}
                   >
@@ -903,9 +934,13 @@ Authorization: Bearer sk_live_...
                       type="file"
                       accept=".pdf,.txt,.json,.md"
                       className="hidden"
-                      onChange={(event) => void uploadDocument(event.target.files?.[0] || null)}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0] || null;
+                        event.target.value = ''; // allow choosing the same file again
+                        void uploadDocument(file);
+                      }}
                     />
-                    <UploadCloud className="mx-auto h-10 w-10 text-teal" />
+                    <UploadCloud className="mx-auto h-10 w-10 text-teal-light" />
                     <p className="mt-4 text-lg font-semibold text-white">
                       {uploadLoading ? 'Uploading and chunking document...' : 'Drop a PDF or text file here'}
                     </p>
@@ -917,7 +952,7 @@ Authorization: Bearer sk_live_...
                         event.stopPropagation();
                         fileInputRef.current?.click();
                       }}
-                      className="mt-6 inline-flex items-center gap-2 rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200 transition-all duration-300 ease-in-out hover:border-teal/50 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="mt-6 inline-flex items-center gap-2 rounded-full border border-white/10 px-4 py-2 text-sm text-slate-200 pressable hover:border-teal/50 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <UploadCloud className="h-4 w-4" />
                       Choose file
@@ -930,10 +965,17 @@ Authorization: Bearer sk_live_...
                         initial={{ opacity: 0, y: 8 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: 8 }}
-                        className={`mt-4 rounded-2xl border px-4 py-3 text-sm ${uploadError ? 'border-coral/30 bg-coral/10 text-coral' : 'border-teal/30 bg-teal/10 text-teal'}`}
+                        role="status"
+                        className={`mt-4 rounded-2xl border px-4 py-3 text-sm ${uploadError ? 'border-coral/30 bg-coral/10 text-coral' : 'border-teal/30 bg-teal/10 text-teal-light'}`}
                       >
                         <div className="flex items-start gap-2">
-                          {uploadError ? <AlertCircle className="mt-0.5 h-4 w-4" /> : <CheckCircle2 className="mt-0.5 h-4 w-4" />}
+                          {uploadLoading ? (
+                            <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+                          ) : uploadError ? (
+                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                          ) : (
+                            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                          )}
                           <span>{uploadError || uploadMessage}</span>
                         </div>
                       </motion.div>
@@ -944,13 +986,13 @@ Authorization: Bearer sk_live_...
                 <div className="rounded-[2rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Active Keys</div>
+                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Active Keys</div>
                       <h2 className="mt-1 text-2xl font-semibold text-white">Key table</h2>
                     </div>
                     <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300">{keys.length} saved</div>
                   </div>
 
-                  <div className="mt-5 overflow-hidden rounded-2xl border border-white/10">
+                  <div className="mt-5 overflow-x-auto rounded-2xl border border-white/10">
                     <table className="min-w-full divide-y divide-white/10 text-left text-sm">
                       <thead className="bg-black/40 text-slate-400">
                         <tr>
@@ -972,16 +1014,17 @@ Authorization: Bearer sk_live_...
                               <td className="px-4 py-4 text-white">{item.projectName}</td>
                               <td className="px-4 py-4 font-mono text-slate-300">{revealKeys ? item.apiKey : maskKey(item.apiKey)}</td>
                               <td className="px-4 py-4">
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex items-center gap-2 whitespace-nowrap">
                                   <button
                                     onClick={() => selectKey(item.apiKey)}
-                                    className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 transition-all duration-300 ease-in-out hover:border-teal/50"
+                                    disabled={item.apiKey === developerApiKey}
+                                    className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 pressable hover:border-teal/50 disabled:cursor-default disabled:border-teal/60 disabled:text-teal-light"
                                   >
-                                    Use active
+                                    {item.apiKey === developerApiKey ? 'In use' : 'Use key'}
                                   </button>
                                   <button
-                                    onClick={() => copyKey(item.apiKey)}
-                                    className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 transition-all duration-300 ease-in-out hover:border-amber/60"
+                                    onClick={() => copyText(item.apiKey, 'API key copied to clipboard.')}
+                                    className="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-200 pressable hover:border-amber/60"
                                   >
                                     Copy
                                   </button>
@@ -1000,52 +1043,46 @@ Authorization: Bearer sk_live_...
                 <div className="rounded-[2rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
                   <div className="flex items-center justify-between gap-4">
                     <div>
-                      <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Live API Playground</div>
+                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Live API Playground</div>
                       <h2 className="mt-1 text-2xl font-semibold text-white">RAG chat console</h2>
                     </div>
                     <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300">
-                      <MessageSquareCode className="h-4 w-4 text-teal" />
+                      <MessageSquareCode className="h-4 w-4 text-teal-light" />
                       {chatLoading ? 'Typing...' : 'Ready'}
                     </div>
                   </div>
 
-                  <div className="mt-5 flex min-h-[26rem] flex-col rounded-[1.75rem] border border-white/10 bg-black/35">
-                    <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+                  <div className="mt-5 flex h-[32rem] max-h-[80vh] flex-col rounded-[1.75rem] border border-white/10 bg-black/35">
+                    <div ref={chatLogRef} role="log" aria-label="Chat messages" tabIndex={0} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-5">
                       {chatMessages.map((message) => (
                         <div key={message.id} className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                           <div
-                            className={`max-w-[90%] rounded-3xl px-4 py-3 text-sm leading-7 ${
+                            className={`max-w-[90%] whitespace-pre-wrap break-words rounded-3xl px-4 py-3 text-sm leading-7 ${
                               message.role === 'user'
                                 ? 'bg-teal text-white shadow-glow'
                                 : 'border border-white/10 bg-black/50 text-slate-200'
                             }`}
                           >
                             {message.content}
-                            {message.pending ? <span className="ml-2 inline-block animate-pulse text-amber">...</span> : null}
+                            
                           </div>
                         </div>
                       ))}
-                      {chatLoading ? (
-                        <div className="flex justify-start">
-                          <div className="rounded-3xl border border-white/10 bg-black/50 px-4 py-3 text-sm text-slate-400">
-                            Thinking from your uploaded knowledge base...
-                          </div>
-                        </div>
-                      ) : null}
                     </div>
 
                     <form onSubmit={handleChatSubmit} className="border-t border-white/10 p-4">
-                      <div className="flex items-center gap-3 rounded-3xl border border-white/10 bg-black/55 px-4 py-3 transition-all duration-300 ease-in-out focus-within:border-teal/60 focus-within:shadow-glow">
+                      <div className="flex items-center gap-3 rounded-3xl border border-white/10 bg-black/55 px-4 py-3 transition-[border-color,background-color,box-shadow] duration-150 focus-within:border-teal/60 focus-within:shadow-glow">
                         <input
                           value={chatInput}
                           onChange={(event) => setChatInput(event.target.value)}
+                          aria-label="Message"
                           placeholder="Ask about API auth, citations, or retrieval..."
-                          className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-slate-500"
+                          className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-slate-400"
                         />
                         <button
                           type="submit"
                           disabled={chatLoading || !developerApiKey}
-                          className="inline-flex items-center gap-2 rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white transition-all duration-300 ease-in-out hover:scale-[1.03] hover:bg-[#0b8d7c] disabled:cursor-not-allowed disabled:opacity-60"
+                          className="inline-flex items-center gap-2 rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white pressable hover:bg-teal-dark disabled:cursor-not-allowed disabled:opacity-60"
                         >
                           <Send className="h-4 w-4" />
                           Send
@@ -1055,46 +1092,52 @@ Authorization: Bearer sk_live_...
                   </div>
                 </div>
 
-                <div className="grid gap-5 xl:grid-cols-[1fr_0.85fr]">
+                <div className="grid grid-cols-1 gap-5">
                   <div className="rounded-[2rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
                     <div className="flex items-center justify-between">
                       <div>
-                        <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Dynamic curl</div>
+                        <div className="text-xs uppercase tracking-[0.08em] text-slate-400">cURL</div>
                         <h3 className="mt-1 text-xl font-semibold text-white">Request preview</h3>
                       </div>
-                      <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300">Live</div>
+                      <button
+                        onClick={() => copyText(buildCurl(developerApiKey || curlKey), developerApiKey ? 'Request copied with your full API key.' : 'Request copied to clipboard.')}
+                        className="pressable inline-flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-sm text-slate-200 hover:border-teal/50"
+                      >
+                        <ClipboardCopy className="h-4 w-4" />
+                        Copy
+                      </button>
                     </div>
                     <pre className="mt-5 overflow-auto rounded-[1.5rem] border border-white/10 bg-black/70 p-5 font-mono text-sm leading-7 text-slate-200">
-{curlPreview}
+{buildCurl(curlKey)}
                     </pre>
                     <div className="mt-4 rounded-2xl border border-white/10 bg-black/35 p-4">
-                      <div className="mb-2 text-xs uppercase tracking-[0.25em] text-slate-500">JSON payload</div>
+                      <div className="mb-2 text-xs uppercase tracking-[0.08em] text-slate-400">JSON payload</div>
                       <pre className="overflow-auto font-mono text-sm leading-7 text-slate-200">{requestPayloadPreview}</pre>
                     </div>
                   </div>
 
                   <div className="rounded-[2rem] border border-white/10 bg-gradient-to-br from-teal/15 to-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm">
                     <div className="flex items-center gap-3">
-                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal/20 text-teal">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal/20 text-teal-light">
                         <ShieldCheck className="h-6 w-6" />
                       </div>
                       <div>
-                        <div className="text-xs uppercase tracking-[0.25em] text-slate-500">Session state</div>
-                        <div className="mt-1 text-xl font-semibold text-white">Authenticated and active</div>
+                        <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Session state</div>
+                        <div className="mt-1 text-xl font-semibold text-white">Signed in</div>
                       </div>
                     </div>
                     <div className="mt-5 space-y-3 text-sm text-slate-300">
                       <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-                        <span>user_jwt</span>
-                        <span className="font-mono text-white">{userJwt ? 'saved' : 'missing'}</span>
+                        <span>Session</span>
+                        <span className="font-mono text-white">{userJwt ? 'Active' : 'Signed out'}</span>
                       </div>
                       <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
-                        <span>developer_api_key</span>
-                        <span className="font-mono text-white">{developerApiKey ? 'active' : 'missing'}</span>
+                        <span>API key</span>
+                        <span className="font-mono text-white">{developerApiKey ? 'Ready' : 'None'}</span>
                       </div>
                       <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-black/30 px-4 py-3">
                         <span>Selected key</span>
-                        <span className="font-mono text-white">{activeKeyItem ? activeKeyItem.projectName : 'none'}</span>
+                        <span className="font-mono text-white">{activeKeyItem ? activeKeyItem.projectName : 'None'}</span>
                       </div>
                     </div>
                   </div>
@@ -1105,36 +1148,30 @@ Authorization: Bearer sk_live_...
         )}
       </AnimatePresence>
 
-      <AnimatePresence>
-        {authOpen ? (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 backdrop-blur-md"
-            onClick={closeAuth}
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 24, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 18, scale: 0.98 }}
-              transition={{ duration: 0.32, ease: 'easeInOut' }}
-              className="relative w-full max-w-3xl overflow-hidden rounded-[2rem] border border-white/10 bg-deep-slate/95 shadow-[0_30px_120px_rgba(0,0,0,0.8)]"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div className="grid lg:grid-cols-[0.9fr_1.1fr]">
+      </div>
+
+      <Dialog
+        open={authOpen}
+        onClose={closeAuth}
+        labelledBy="auth-title"
+        trigger={dialogTrigger}
+        backgroundRef={contentRef}
+        initialFocusRef={emailInputRef}
+        className="relative w-full max-w-3xl overflow-hidden rounded-[2rem] border border-white/10 bg-deep-slate/95 shadow-[0_30px_120px_rgba(0,0,0,0.8)]"
+      >
+<div className="grid grid-cols-1 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
                 <div className="hidden bg-gradient-to-br from-teal/20 via-black to-amber/10 p-8 lg:block">
                   <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-slate-300">
                     <Sparkles className="h-4 w-4 text-amber" /> Secure developer onboarding
                   </div>
                   <h3 className="mt-6 text-4xl font-black tracking-tight text-white">Launch a clean RAG product stack in one flow.</h3>
                   <p className="mt-4 text-base leading-8 text-slate-400">
-                    Create a workspace, authenticate with your user JWT, and then generate developer API keys from the dashboard.
+                    Create an account, then generate an API key for each project from your dashboard.
                   </p>
                   <div className="mt-8 space-y-3 text-sm text-slate-300">
-                    {['JWT for dashboard actions', 'Developer API keys for uploads and chat', 'A calm dark interface built for developers'].map((item) => (
+                    {['One account for all your projects', 'API keys for uploads and chat', 'A calm dark interface built for developers'].map((item) => (
                       <div key={item} className="flex items-center gap-3 rounded-2xl border border-white/10 bg-black/25 px-4 py-3">
-                        <ChevronRight className="h-4 w-4 text-teal" />
+                        <ChevronRight className="h-4 w-4 text-teal-light" />
                         {item}
                       </div>
                     ))}
@@ -1144,10 +1181,10 @@ Authorization: Bearer sk_live_...
                 <div className="p-6 sm:p-8">
                   <div className="flex items-start justify-between gap-4">
                     <div>
-                      <div className="text-xs uppercase tracking-[0.28em] text-slate-500">Authentication</div>
-                      <h3 className="mt-2 text-3xl font-bold text-white">{authMode === 'signup' ? 'Create your account' : 'Welcome back'}</h3>
+                      <div className="text-xs uppercase tracking-[0.08em] text-slate-400">Authentication</div>
+                      <h2 id="auth-title" className="mt-2 text-3xl font-bold text-white">{authMode === 'signup' ? 'Create your account' : 'Welcome back'}</h2>
                     </div>
-                    <button onClick={closeAuth} className="rounded-full border border-white/10 p-2 text-slate-300 transition-all duration-300 ease-in-out hover:border-teal/50 hover:text-white" aria-label="Close authentication modal">
+                    <button onClick={closeAuth} className="inline-flex min-w-11 items-center justify-center rounded-full border border-white/10 p-2 text-slate-300 pressable hover:border-teal/50 hover:text-white" aria-label="Close authentication modal">
                       <X className="h-4 w-4" />
                     </button>
                   </div>
@@ -1155,13 +1192,14 @@ Authorization: Bearer sk_live_...
                   <div className="mt-6 grid grid-cols-2 rounded-2xl border border-white/10 bg-black/30 p-1">
                     {(['signup', 'login'] as const).map((mode) => (
                       <button
-                        key={mode}
-                        onClick={() => {
+                    key={mode}
+                    aria-pressed={authMode === mode}
+onClick={() => {
                           setAuthMode(mode);
                           setAuthErrors({});
                           setAuthBanner('');
                         }}
-                        className={`rounded-xl px-4 py-3 text-sm font-semibold transition-all duration-300 ease-in-out ${authMode === mode ? 'bg-teal text-white shadow-glow' : 'text-slate-400 hover:text-white'}`}
+                        className={`rounded-xl px-4 py-3 text-sm font-semibold pressable ${authMode === mode ? 'bg-teal text-white shadow-glow' : 'text-slate-400 hover:text-white'}`}
                       >
                         {mode === 'signup' ? 'Sign Up' : 'Log In'}
                       </button>
@@ -1170,33 +1208,42 @@ Authorization: Bearer sk_live_...
 
                   <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
                     <div>
-                      <label className="mb-2 block text-sm text-slate-300">Email</label>
+                      <label htmlFor="auth-email" className="mb-2 block text-sm text-slate-300">Email</label>
                       <input
+                        id="auth-email"
+                        ref={emailInputRef}
+                        autoComplete={'email'}
+                        aria-invalid={Boolean(authErrors.email)}
+                        aria-describedby={authErrors.email ? 'auth-email-error' : undefined}
                         value={authValues.email}
                         onChange={(event) => setAuthValues((current) => ({ ...current, email: event.target.value }))}
-                        className="w-full rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition-all duration-300 ease-in-out placeholder:text-slate-500 focus:border-teal focus:shadow-glow"
+                        className="w-full rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition-[border-color,background-color,box-shadow] duration-150 placeholder:text-slate-400 focus:border-teal focus:shadow-glow"
                         placeholder="dev@company.com"
                         type="email"
                       />
-                      {authErrors.email ? <p className="mt-2 text-sm text-coral">{authErrors.email}</p> : null}
+                      {authErrors.email ? <p id="auth-email-error" className="mt-2 text-sm text-coral">{authErrors.email}</p> : null}
                     </div>
 
                     <div>
-                      <label className="mb-2 block text-sm text-slate-300">Password</label>
+                      <label htmlFor="auth-password" className="mb-2 block text-sm text-slate-300">Password</label>
                       <input
+                        id="auth-password"
+                        autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                        aria-invalid={Boolean(authErrors.password)}
+                        aria-describedby={authErrors.password ? 'auth-password-error' : undefined}
                         value={authValues.password}
                         onChange={(event) => setAuthValues((current) => ({ ...current, password: event.target.value }))}
-                        className="w-full rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition-all duration-300 ease-in-out placeholder:text-slate-500 focus:border-teal focus:shadow-glow"
+                        className="w-full rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition-[border-color,background-color,box-shadow] duration-150 placeholder:text-slate-400 focus:border-teal focus:shadow-glow"
                         placeholder="Minimum 8 characters"
                         type="password"
                       />
-                      {authErrors.password ? <p className="mt-2 text-sm text-coral">{authErrors.password}</p> : null}
+                      {authErrors.password ? <p id="auth-password-error" className="mt-2 text-sm text-coral">{authErrors.password}</p> : null}
                     </div>
 
                     <button
                       type="submit"
                       disabled={authLoading}
-                      className="w-full rounded-2xl bg-teal px-4 py-3.5 text-base font-semibold text-white shadow-glow transition-all duration-300 ease-in-out hover:bg-[#0b8d7c] hover:shadow-[0_0_0_1px_rgba(10,124,110,0.5),0_0_42px_rgba(10,124,110,0.3)] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="w-full rounded-2xl bg-teal px-4 py-3.5 text-base font-semibold text-white shadow-glow pressable hover:bg-teal-dark hover:shadow-[0_0_0_1px_rgba(10,124,110,0.5),0_0_42px_rgba(10,124,110,0.3)] disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       {authLoading ? 'Please wait...' : authMode === 'signup' ? 'Create Account' : 'Log In'}
                     </button>
@@ -1205,8 +1252,9 @@ Authorization: Bearer sk_live_...
                   <AnimatePresence mode="wait">
                     {authBanner ? (
                       <motion.div
-                        key={authBanner}
-                        initial={{ opacity: 0, y: 12 }}
+                    key={authBanner}
+                    role="alert"
+initial={{ opacity: 0, y: 12 }}
                         animate={{ opacity: 1, y: 0 }}
                         exit={{ opacity: 0, y: 12 }}
                         className="mt-4 rounded-2xl border border-coral/30 bg-coral/10 px-4 py-3 text-sm leading-7 text-coral"
@@ -1217,12 +1265,37 @@ Authorization: Bearer sk_live_...
                   </AnimatePresence>
                 </div>
               </div>
-            </motion.div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      </Dialog>
 
-      <div className="pointer-events-none fixed right-4 top-4 z-[60] flex w-[min(92vw,24rem)] flex-col gap-3">
+      <Dialog
+        open={signOutOpen}
+        onClose={() => setSignOutOpen(false)}
+        labelledBy="sign-out-title"
+        trigger={dialogTrigger}
+        backgroundRef={contentRef}
+        initialFocusRef={cancelSignOutRef}
+        className="relative w-full max-w-md overflow-hidden rounded-[2rem] border border-white/10 bg-deep-slate/95 shadow-[0_30px_120px_rgba(0,0,0,0.8)] p-6 sm:p-8"
+      >
+        <h2 id="sign-out-title" className="text-2xl font-bold text-white">Sign out and remove your keys?</h2>
+        <p className="mt-3 leading-7 text-slate-300">
+          {keys.length === 1 ? 'Your saved API key' : `Your ${keys.length} saved API keys`} will be removed from this browser, and you can&apos;t view{' '}
+          {keys.length === 1 ? 'it' : 'them'} here again. Copy anything you still need first.
+        </p>
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-end">
+          <button
+            ref={cancelSignOutRef}
+            onClick={() => setSignOutOpen(false)}
+            className="pressable rounded-full border border-white/15 px-5 py-2 text-sm font-semibold text-white hover:bg-white/5"
+          >
+            Cancel
+          </button>
+          <button onClick={signOut} className="pressable rounded-full bg-coral px-5 py-2 text-sm font-semibold text-black hover:bg-[#ff7f50]">
+            Sign Out
+          </button>
+        </div>
+      </Dialog>
+
+      <div role="status" aria-live="polite" className="pointer-events-none fixed right-4 top-20 z-[60] flex w-[min(92vw,24rem)] flex-col gap-3">
         <AnimatePresence>
           {toasts.map((toast) => (
             <motion.div
@@ -1230,13 +1303,12 @@ Authorization: Bearer sk_live_...
               initial={{ opacity: 0, x: 24, y: -10 }}
               animate={{ opacity: 1, x: 0, y: 0 }}
               exit={{ opacity: 0, x: 24, y: -10 }}
-              transition={{ duration: 0.25, ease: 'easeInOut' }}
               className={`pointer-events-auto rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md ${
                 toast.tone === 'success'
-                  ? 'border-teal/30 bg-teal/10 text-teal'
+                  ? 'border-teal/60 bg-deep-slate/95 text-teal-light'
                   : toast.tone === 'error'
-                    ? 'border-coral/30 bg-coral/10 text-coral'
-                    : 'border-white/10 bg-deep-slate/90 text-slate-200'
+                    ? 'border-coral/60 bg-deep-slate/95 text-coral'
+                    : 'border-white/20 bg-deep-slate/95 text-slate-200'
               }`}
             >
               <div className="flex items-start gap-3">
@@ -1257,6 +1329,7 @@ Authorization: Bearer sk_live_...
         </AnimatePresence>
       </div>
     </div>
+    </MotionConfig>
   );
 }
 
