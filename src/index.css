@@ -18,7 +18,8 @@ body {
     radial-gradient(circle at 80% 16%, rgba(245, 158, 11, 0.1), transparent 24%),
     #000000;
   color: #ffffff;
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-optical-sizing: auto;
 }
 
 * {
@@ -30,6 +31,26 @@ body {
   color: #ffffff;
 }
 
+@layer components {
+  /* Instant feedback on press, quick colour changes on hover, 44px touch target. */
+  .pressable {
+    min-height: 2.75rem;
+    touch-action: manipulation;
+    transition:
+      transform 150ms ease-out,
+      color 150ms ease-out,
+      background-color 150ms ease-out,
+      border-color 150ms ease-out,
+      box-shadow 150ms ease-out;
+  }
+
+  .pressable:active:not(:disabled) {
+    transform: scale(0.97);
+    filter: brightness(0.88);
+    transition-duration: 60ms;
+  }
+}
+
 @layer utilities {
   .text-balance {
     text-wrap: balance;
@@ -38,5 +59,50 @@ body {
   .mask-grid {
     background-image: linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
     background-size: 40px 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  /* Keep the brightness change as press feedback, drop the movement. */
+  .pressable:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [class*='backdrop-blur'] {
+    backdrop-filter: none !important;
+  }
+
+  .site-header {
+    background-color: #000000 !important;
+  }
+
+  .dialog-scrim {
+    background-color: rgba(0, 0, 0, 0.92) !important;
+  }
+
+  [class*='bg-deep-slate/'] {
+    background-color: #0f172a !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  [class*='border-white/'] {
+    border-color: rgba(255, 255, 255, 0.65) !important;
+  }
+
+  .text-slate-300,
+  .text-slate-400 {
+    color: #e2e8f0 !important;
+  }
+
+  [class*='bg-deep-slate/'],
+  .site-header {
+    background-color: #000000 !important;
   }
 }
