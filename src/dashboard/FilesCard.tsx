@@ -18,6 +18,7 @@ export function FilesCard({ project, run, onConfirm }: FilesCardProps) {
   const [status, setStatus] = useState<Status>({ kind: 'idle', text: '' });
   const [dragActive, setDragActive] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const chooseRef = useRef<HTMLButtonElement | null>(null);
   const uploading = status.kind === 'uploading';
 
   const loadFiles = useCallback(async () => {
@@ -57,6 +58,7 @@ export function FilesCard({ project, run, onConfirm }: FilesCardProps) {
       body: 'Chat and the API will stop using this file. You can upload it again later.',
       action: 'Delete File',
       trigger,
+      fallback: chooseRef.current,
       onConfirm: async () => {
         await run((token) => api.deleteFile(token, projectId, name));
         setStatus({ kind: 'done', text: `${name} was deleted.` });
@@ -73,16 +75,14 @@ export function FilesCard({ project, run, onConfirm }: FilesCardProps) {
           <h2 className="mt-1 text-2xl font-semibold text-white">Files</h2>
           {project ? <p className="mt-1 break-words text-sm text-slate-400">Adding to {project.name}</p> : null}
         </div>
-        <div className={`shrink-0 rounded-full px-3 py-1 text-xs ${uploading ? 'bg-amber/20 text-amber' : 'bg-teal/20 text-teal-light'}`}>
-          {uploading ? 'Uploading...' : project ? 'Ready' : 'Create a project first'}
-        </div>
       </div>
 
       <div
-        onClick={() => inputRef.current?.click()}
+        onClick={() => project && inputRef.current?.click()}
         onDragOver={(event) => {
+          // Always handled, so that a dropped file never replaces the page.
           event.preventDefault();
-          setDragActive(true);
+          setDragActive(Boolean(project));
         }}
         onDragLeave={() => setDragActive(false)}
         onDrop={(event) => {
@@ -90,8 +90,12 @@ export function FilesCard({ project, run, onConfirm }: FilesCardProps) {
           setDragActive(false);
           void upload(event.dataTransfer.files[0]);
         }}
-        className={`mt-5 cursor-pointer rounded-[1.75rem] border border-dashed p-8 text-center transition-[border-color,background-color,box-shadow] duration-150 ${
-          dragActive ? 'border-teal bg-teal/10' : 'border-teal/30 bg-black/40 hover:border-teal/60 hover:bg-black/55'
+        className={`mt-5 rounded-[1.75rem] border border-dashed p-6 text-center transition-[border-color,background-color] duration-150 ${
+          !project
+            ? 'cursor-not-allowed border-white/15 bg-black/20'
+            : dragActive
+              ? 'cursor-pointer border-teal bg-teal/10'
+              : 'cursor-pointer border-teal/30 bg-black/40 hover:border-teal/60 hover:bg-black/55'
         }`}
       >
         <input
@@ -99,6 +103,7 @@ export function FilesCard({ project, run, onConfirm }: FilesCardProps) {
           type="file"
           accept=".pdf,.txt,.json,.md"
           aria-label="File to upload"
+          disabled={!project}
           className="hidden"
           onClick={(event) => event.stopPropagation()}
           onChange={(event) => {
@@ -107,19 +112,22 @@ export function FilesCard({ project, run, onConfirm }: FilesCardProps) {
             void upload(file);
           }}
         />
-        <UploadCloud className="mx-auto h-10 w-10 text-teal-light" />
-        <p className="mt-4 text-lg font-semibold text-white">Drop a file here</p>
+        <UploadCloud className={`mx-auto h-8 w-8 ${project ? 'text-teal-light' : 'text-slate-400'}`} />
+        <p className="mt-3 text-lg font-semibold text-white">{project ? 'Drop a file here' : 'Create a project first'}</p>
         <p className="mt-2 text-sm text-slate-400">
-          PDF, TXT, JSON, or MD, up to {MAX_FILE_MB} MB. A file with the same name is replaced.
+          {project
+            ? `PDF, TXT, JSON, or MD, up to ${MAX_FILE_MB} MB. A file with the same name is replaced.`
+            : 'Every file belongs to a project. You can upload once you have one.'}
         </p>
         <button
           type="button"
-          disabled={uploading}
+          ref={chooseRef}
+          disabled={uploading || !project}
           onClick={(event) => {
             event.stopPropagation();
             inputRef.current?.click();
           }}
-          className={`${pillButton} mt-6`}
+          className={`${pillButton} mt-4`}
         >
           <UploadCloud className="h-4 w-4" />
           Choose file
