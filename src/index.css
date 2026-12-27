@@ -51,6 +51,31 @@ body {
   }
 }
 
+/* Content fades out under the header, but only while there is content there. */
+.site-header {
+  transition: background-color 200ms ease-out;
+}
+
+.site-header[data-scrolled='false'] {
+  background-color: transparent;
+  backdrop-filter: none;
+}
+
+.site-header::after {
+  content: '';
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 1.5rem;
+  background: linear-gradient(rgba(0, 0, 0, 0.7), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease-out;
+}
+
+.site-header[data-scrolled='true']::after {
+  opacity: 1;
+}
+
 @layer utilities {
   .text-balance {
     text-wrap: balance;
@@ -104,5 +129,9 @@ body {
   [class*='bg-deep-slate/'],
   .site-header {
     background-color: #000000 !important;
+  }
+
+  .site-header {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.65);
   }
 }
