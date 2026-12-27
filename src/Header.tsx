@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { LogOut, Menu, Sparkles, X } from 'lucide-react';
-import { MouseEvent, useRef, useState } from 'react';
+import { MouseEvent, useEffect, useRef, useState } from 'react';
 
 const navItems = [
   { label: 'How It Works', href: '#how-it-works' },
@@ -17,6 +17,14 @@ type HeaderProps = {
 export function Header({ signedIn, onAuth, onSignOut }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [scrolled, setScrolled] = useState(false);
+
+  useEffect(() => {
+    const update = () => setScrolled(window.scrollY > 8);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, []);
 
   const openAuth = (mode: 'signup' | 'login', event: MouseEvent<HTMLElement>) => {
     // Buttons inside the mobile menu unmount when it closes, so use the menu button instead.
@@ -30,7 +38,7 @@ export function Header({ signedIn, onAuth, onSignOut }: HeaderProps) {
   };
 
   return (
-      <header className="site-header sticky top-0 z-40 border-b border-white/10 bg-black/50 backdrop-blur-md">
+      <header data-scrolled={scrolled} className="site-header sticky top-0 z-40 bg-black/50 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <button
             className="flex items-center gap-3 pressable hover:opacity-90"
