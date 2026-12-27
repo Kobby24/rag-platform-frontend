@@ -1,4 +1,4 @@
-import { ChevronRight, Sparkles, X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import { FormEvent, RefObject, useRef, useState } from 'react';
 import * as api from './api';
 import { Dialog } from './Dialog';
@@ -37,7 +37,7 @@ export function AuthDialog({ open, trigger, ...form }: AuthFormProps & { open: b
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
         <div className="hidden bg-gradient-to-br from-teal/20 via-black to-amber/10 p-8 lg:block">
           <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-slate-300">
-            <Sparkles className="h-4 w-4 text-amber" /> Secure developer onboarding
+            <img src="/favicon.svg" alt="" className="h-4 w-4" /> Secure developer onboarding
           </div>
           <h3 className="mt-6 text-4xl font-black tracking-tight text-white">Launch a clean RAG product stack in one flow.</h3>
           <p className="mt-4 text-base leading-relaxed text-slate-400">
