@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { ReactNode, RefObject, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 type DialogProps = {
   open: boolean;
@@ -7,8 +8,6 @@ type DialogProps = {
   labelledBy: string;
   /** Element that opened the dialog: the panel grows from it and focus returns to it. */
   trigger: HTMLElement | null;
-  /** Page content to make inert while the dialog is open. */
-  backgroundRef: RefObject<HTMLElement>;
   initialFocusRef: RefObject<HTMLElement>;
   className: string;
   children: ReactNode;
@@ -24,7 +23,7 @@ function originFrom(trigger: HTMLElement | null) {
   return `calc(50% + ${dx}px) calc(50% + ${dy}px)`;
 }
 
-export function Dialog({ open, onClose, labelledBy, trigger, backgroundRef, initialFocusRef, className, children }: DialogProps) {
+export function Dialog({ open, onClose, labelledBy, trigger, initialFocusRef, className, children }: DialogProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const originRef = useRef('50% 50%');
@@ -34,7 +33,7 @@ export function Dialog({ open, onClose, labelledBy, trigger, backgroundRef, init
 
   useEffect(() => {
     if (!open) return;
-    const background = backgroundRef.current;
+    const background = document.getElementById('root');
     const { body } = document;
     const previous = { overflow: body.style.overflow, paddingRight: body.style.paddingRight };
     const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
@@ -56,9 +55,9 @@ export function Dialog({ open, onClose, labelledBy, trigger, backgroundRef, init
       background?.removeAttribute('inert');
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     };
-  }, [open, trigger, backgroundRef, initialFocusRef]);
+  }, [open, trigger, initialFocusRef]);
 
-  return (
+  return createPortal(
     <AnimatePresence>
       {open ? (
         <motion.div
@@ -85,6 +84,7 @@ export function Dialog({ open, onClose, labelledBy, trigger, backgroundRef, init
           </div>
         </motion.div>
       ) : null}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
