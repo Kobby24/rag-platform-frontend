@@ -40,10 +40,13 @@ export default function App() {
     return () => window.removeEventListener('storage', sync);
   }, []);
 
+  const closeToast = (id: number) => setToasts((current) => current.filter((toast) => toast.id !== id));
+
   const addToast = (tone: ToastTone, title: string, message: string) => {
     const id = nextToastId.current++;
     setToasts((current) => [...current, { id, tone, title, message }]);
-    window.setTimeout(() => setToasts((current) => current.filter((toast) => toast.id !== id)), 4200);
+    // Problems stay until they are closed.
+    if (tone !== 'error') window.setTimeout(() => closeToast(id), 6000);
   };
 
   const openAuth = (mode: AuthMode, trigger: HTMLElement | null) => setAuth({ open: true, mode, notice: '', trigger });
@@ -52,7 +55,8 @@ export default function App() {
     saveSession(session);
     setSignedIn(true);
     setAuth((current) => ({ ...current, open: false }));
-    addToast('success', isNew ? 'Account created' : 'Logged in', 'You are now in your dashboard.');
+    // The dashboard itself shows that a login worked.
+    if (isNew) addToast('success', 'Account created', 'Create your first project to get started.');
   };
 
   const handleSignOut = () => {
@@ -99,7 +103,7 @@ export default function App() {
         onSignedIn={handleSignedIn}
         onClose={() => setAuth((current) => ({ ...current, open: false }))}
       />
-      <Toasts toasts={toasts} />
+      <Toasts toasts={toasts} onClose={closeToast} />
     </MotionConfig>
   );
 }
