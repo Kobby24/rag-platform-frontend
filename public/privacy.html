@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="What RAG-as-a-Service stores, who processes it and how to delete it." />
+    <title>Privacy policy | RAG-as-a-Service</title>
+    <style>
+      body { margin: 0; background: #000; color: #cbd5e1; font: 1rem/1.75 system-ui, sans-serif; }
+      main { max-width: 42rem; margin: 0 auto; padding: 3rem 1rem 6rem; }
+      h1, h2 { color: #fff; line-height: 1.25; }
+      h2 { margin-top: 2.5rem; font-size: 1.25rem; }
+      a { color: #5eead4; }
+      a:focus-visible { outline: 2px solid #5eead4; outline-offset: 3px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p><a href="/">Back to RAG-as-a-Service</a></p>
+      <h1>Privacy policy</h1>
+      <p>Last updated: 25 December 2026</p>
+
+      <h2>What we store</h2>
+      <ul>
+        <li><strong>Your account:</strong> your email address and a hashed password.</li>
+        <li><strong>Your projects:</strong> their names and API keys. New keys are stored only as a hash.</li>
+        <li><strong>Your files:</strong> the text taken from files you upload, their names, and numbers that make the text searchable. The original files are not kept.</li>
+      </ul>
+      <p>We do not save your chat messages in our database. Our hosting providers keep technical logs, which can include IP addresses.</p>
+
+      <h2>In your browser</h2>
+      <p>The site keeps your login and the project you last used in your browser's local storage. Signing out removes them. We do not use advertising or tracking cookies.</p>
+
+      <h2>Who processes your data</h2>
+      <ul>
+        <li><strong>Supabase</strong> stores accounts, projects and document text, and sends account emails.</li>
+        <li><strong>Google (Gemini API)</strong> receives your document text, questions and recent chat messages, to search your files and write answers. Google's own terms apply to how it handles this data.</li>
+        <li><strong>Render</strong> runs the API, and <strong>Vercel</strong> serves this website.</li>
+        <li><strong>Sentry</strong> may receive technical details of errors, without your documents, messages or keys.</li>
+      </ul>
+      <p>We do not sell your data.</p>
+
+      <h2>Deleting your data</h2>
+      <p>You can delete a file or a whole project from your dashboard at any time. Deleting a project also deletes its files' text and its API key. To delete your account, contact us.</p>
+
+      <h2>Please do not upload</h2>
+      <p>Do not upload passwords, health records, payment details, or personal data about other people that you have no right to share.</p>
+
+      <h2>Contact</h2>
+      <p>For questions or requests, contact the developer through <a href="https://github.com/Kobby24">GitHub</a>.</p>
+    </main>
+  </body>
+</html>
