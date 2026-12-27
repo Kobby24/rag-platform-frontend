@@ -2,6 +2,16 @@ import type { ChatSource, ChatTurn } from '../api';
 
 export type Exchange = { id: number; question: string; reply?: string; sources?: ChatSource[]; error?: string };
 
+/** `cleared` holds the messages removed by "New chat", so that it can be undone. */
+export type Chat = { exchanges: Exchange[]; cleared: Exchange[] | null };
+
+export const emptyChat: Chat = { exchanges: [], cleared: null };
+
+export function isWaiting({ exchanges }: Chat): boolean {
+  const last = exchanges[exchanges.length - 1];
+  return last !== undefined && last.reply === undefined && last.error === undefined;
+}
+
 // These match the limits on the server.
 const MAX_TURNS = 10;
 const MAX_LENGTH = 8000;
