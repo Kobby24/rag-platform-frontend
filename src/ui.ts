@@ -1,7 +1,7 @@
 // Critically damped: settles smoothly without overshoot and can be interrupted.
 export const spring = { type: 'spring', bounce: 0, duration: 0.35 } as const;
 
-export const card = 'rounded-[2rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30 backdrop-blur-sm';
+export const card = 'rounded-[2rem] border border-white/10 bg-deep-slate/80 p-6 shadow-xl shadow-black/30';
 export const eyebrow = 'text-xs uppercase tracking-[0.08em] text-slate-400';
 export const input =
   'w-full rounded-2xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition-[border-color,background-color,box-shadow] duration-150 placeholder:text-slate-400 focus:border-teal focus:shadow-glow';
