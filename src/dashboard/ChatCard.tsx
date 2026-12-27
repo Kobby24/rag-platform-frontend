@@ -1,43 +1,63 @@
-import { MessageSquareCode, Send } from 'lucide-react';
-import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { Send } from 'lucide-react';
+import { FormEvent, ReactNode, useEffect, useRef } from 'react';
 import * as api from '../api';
 import { card, errorMessage, eyebrow, pillButton } from '../ui';
-import { Exchange, toHistory } from './chatHistory';
+import { Chat, Exchange, isWaiting, toHistory } from './chatHistory';
 import type { Run } from './types';
 
-type ChatCardProps = { project: api.Project | null; run: Run; input: string; onInput: (value: string) => void };
+type ChatCardProps = {
+  project: api.Project | null;
+  run: Run;
+  chat: Chat;
+  onChat: (update: (chat: Chat) => Chat) => void;
+  input: string;
+  onInput: (value: string) => void;
+};
 
-export function ChatCard({ project, run, input, onInput }: ChatCardProps) {
-  const [exchanges, setExchanges] = useState<Exchange[]>([]);
-  const [loading, setLoading] = useState(false);
+let nextId = 1;
+
+export function ChatCard({ project, run, chat, onChat, input, onInput }: ChatCardProps) {
   const logRef = useRef<HTMLDivElement | null>(null);
-  const nextId = useRef(1);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const { exchanges, cleared } = chat;
+  const waiting = isWaiting(chat);
 
   useEffect(() => {
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;
   }, [exchanges]);
 
+  // The buttons that change the chat disappear or switch off, so move focus to the message box.
+  const focusInput = () => inputRef.current?.focus({ preventScroll: true });
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const question = input.trim();
-    if (!question || loading || !project) return;
+    if (!question || waiting || !project) return;
 
-    const id = nextId.current++;
+    const id = nextId++;
     const history = toHistory(exchanges);
     const finish = (result: Partial<Exchange>) =>
-      setExchanges((current) => current.map((item) => (item.id === id ? { ...item, ...result } : item)));
+      onChat((current) => ({ ...current, exchanges: current.exchanges.map((item) => (item.id === id ? { ...item, ...result } : item)) }));
 
-    setExchanges((current) => [...current, { id, question }]);
+    onChat((current) => ({ exchanges: [...current.exchanges, { id, question }], cleared: null }));
     onInput('');
-    setLoading(true);
+    focusInput();
     try {
       finish(await run((token) => api.chat(token, project.id, question, history)));
     } catch (error) {
       finish({ error: errorMessage(error) });
-    } finally {
-      setLoading(false);
     }
+  };
+
+  const clear = () => {
+    onChat((current) => ({ exchanges: [], cleared: current.exchanges }));
+    focusInput();
+  };
+
+  const undoClear = () => {
+    onChat((current) => ({ exchanges: current.cleared ?? [], cleared: null }));
+    focusInput();
   };
 
   return (
@@ -48,19 +68,24 @@ export function ChatCard({ project, run, input, onInput }: ChatCardProps) {
           <h2 className="mt-1 text-2xl font-semibold text-white">Chat with your files</h2>
           {project ? <p className="mt-1 break-words text-sm text-slate-400">Searching documents in {project.name}</p> : null}
         </div>
-        {exchanges.length && !loading ? (
-          <button onClick={() => setExchanges([])} className={`${pillButton} shrink-0`}>
+        <div role="status" className="shrink-0">
+          {cleared ? (
+            <span className="flex items-center gap-3 text-sm text-slate-300">
+              Chat cleared
+              <button onClick={undoClear} className={pillButton}>
+                Undo
+              </button>
+            </span>
+          ) : null}
+        </div>
+        {exchanges.length && !waiting ? (
+          <button onClick={clear} className={`${pillButton} shrink-0`}>
             New chat
           </button>
-        ) : (
-          <div className="flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-slate-300">
-            <MessageSquareCode className="h-4 w-4 text-teal-light" />
-            {loading ? 'Typing...' : project ? 'Ready' : 'No project'}
-          </div>
-        )}
+        ) : null}
       </div>
 
-      <div className="mt-5 flex h-[32rem] max-h-[80vh] flex-col rounded-[1.75rem] border border-white/10 bg-black/35">
+      <div className="mt-5 flex h-[28rem] max-h-[80vh] flex-col rounded-[1.75rem] border border-white/10 bg-black/35">
         <div
           ref={logRef}
           role="log"
@@ -75,7 +100,7 @@ export function ChatCard({ project, run, input, onInput }: ChatCardProps) {
             <div key={id} className="space-y-4">
               <Bubble mine>{question}</Bubble>
               <Bubble failed={Boolean(error)}>
-                {error ?? reply ?? 'Thinking…'}
+                {error ?? reply ?? <span className="motion-safe:animate-pulse">Thinking…</span>}
                 {sources?.length ? <Sources sources={sources} /> : null}
               </Bubble>
             </div>
@@ -83,18 +108,20 @@ export function ChatCard({ project, run, input, onInput }: ChatCardProps) {
         </div>
 
         <form onSubmit={submit} className="border-t border-white/10 p-4">
-          <div className="flex items-center gap-3 rounded-3xl border border-white/10 bg-black/55 px-4 py-3 transition-[border-color,background-color,box-shadow] duration-150 focus-within:border-teal/60 focus-within:shadow-glow">
+          <div className="flex items-center gap-3 rounded-3xl border border-white/10 bg-black/55 py-2 pl-4 pr-2 transition-[border-color,background-color,box-shadow] duration-150 focus-within:border-teal/60 focus-within:shadow-glow">
             <input
+              ref={inputRef}
               value={input}
               onChange={(event) => onInput(event.target.value)}
               maxLength={4000}
               aria-label="Message"
-              placeholder="Ask about your documents..."
-              className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-slate-400"
+              placeholder={project ? 'Ask a question…' : 'Create a project first'}
+              disabled={!project}
+              className="min-h-11 min-w-0 flex-1 bg-transparent text-base text-white outline-none placeholder:text-slate-400"
             />
             <button
               type="submit"
-              disabled={loading || !project}
+              disabled={waiting || !project}
               className="pressable inline-flex items-center gap-2 rounded-full bg-teal px-4 py-2 text-sm font-semibold text-white hover:bg-teal-dark disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Send className="h-4 w-4" />
@@ -116,7 +143,7 @@ function Bubble({ mine = false, failed = false, children }: { mine?: boolean; fa
       : 'border border-white/10 bg-black/50 text-slate-200';
   return (
     <div className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-      <div className={`max-w-[90%] whitespace-pre-wrap break-words rounded-3xl px-4 py-3 text-sm leading-7 ${look}`}>{children}</div>
+      <div className={`max-w-[90%] whitespace-pre-wrap break-words rounded-3xl px-4 py-3 text-sm leading-relaxed ${look}`}>{children}</div>
     </div>
   );
 }
