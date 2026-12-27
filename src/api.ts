@@ -18,13 +18,18 @@ function extractErrorMessage(payload: unknown): string | null {
 }
 
 async function request<T = JsonRecord>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${BASE_URL}${path}`, {
+  let response: Response;
+  try {
+    response = await fetch(`${BASE_URL}${path}`, {
     headers: {
       Accept: 'application/json',
       ...(options.headers || {}),
     },
     ...options,
   });
+  } catch {
+    throw new Error('Could not reach the server. Check your connection and try again.');
+  }
 
   const contentType = response.headers.get('content-type') || '';
   const payload = contentType.includes('application/json') ? await response.json().catch(() => null) : await response.text();
@@ -87,7 +92,11 @@ export async function login(email: string, password: string) {
   });
 }
 
-export type Project = { id: string; name: string; apiKey: string; createdAt: string | null };
+export type Project = { id: string; name: string };
+/** The key is only available here, when it is made. The server keeps a hash. */
+export type NewProject = Project & { apiKey: string };
+export type ProjectFile = { name: string; chunks: number };
+export type ChatTurn = { role: 'user' | 'assistant'; content: string };
 export type Session = { accessToken: string; refreshToken: string | null };
 
 export function extractSession(payload: unknown): Session | null {
@@ -114,19 +123,14 @@ export async function refreshSession(refreshToken: string): Promise<Session> {
 }
 
 export async function listProjects(userJwt: string): Promise<Project[]> {
-  const response = await request<{ projects: { id: string; name: string; api_key: string; created_at: string | null }[] }>(
+  const response = await request<{ projects: Project[] }>(
     '/api/v1/projects',
     { headers: { Authorization: `Bearer ${userJwt}` } },
   );
-  return response.projects.map((item) => ({
-    id: item.id,
-    name: item.name,
-    apiKey: item.api_key,
-    createdAt: item.created_at,
-  }));
+  return response.projects.map(({ id, name }) => ({ id, name }));
 }
 
-export async function createProject(userJwt: string, projectName: string): Promise<Project> {
+export async function createProject(userJwt: string, projectName: string): Promise<NewProject> {
   const response = await request<{ id: string; project: string; api_key: string }>('/api/v1/generate-key', {
     method: 'POST',
     headers: {
@@ -135,7 +139,7 @@ export async function createProject(userJwt: string, projectName: string): Promi
     },
     body: JSON.stringify({ project_name: projectName }),
   });
-  return { id: response.id, name: response.project, apiKey: response.api_key, createdAt: new Date().toISOString() };
+  return { id: response.id, name: response.project, apiKey: response.api_key };
 }
 
 export async function replaceKey(userJwt: string, projectId: string): Promise<string> {
@@ -153,26 +157,64 @@ export async function deleteProject(userJwt: string, projectId: string): Promise
   });
 }
 
-export async function uploadFile(developerApiKey: string, file: File) {
-  const formData = new FormData();
-  formData.append('file', file);
+export async function listFiles(userJwt: string, projectId: string): Promise<ProjectFile[]> {
+  const response = await request<{ files: ProjectFile[] }>(`/api/v1/projects/${encodeURIComponent(projectId)}/files`, {
+    headers: { Authorization: `Bearer ${userJwt}` },
+  });
+  return response.files;
+}
 
-  return request('/api/v1/upload', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${developerApiKey}`,
-    },
-    body: formData,
+export async function deleteFile(userJwt: string, projectId: string, name: string): Promise<void> {
+  await request(`/api/v1/projects/${encodeURIComponent(projectId)}/files?name=${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${userJwt}` },
   });
 }
 
-export async function chat(developerApiKey: string, message: string) {
-  return request('/api/v1/chat', {
+// The dashboard names the project instead of sending its API key, which only the user has.
+export async function uploadFile(userJwt: string, projectId: string, file: File): Promise<string> {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const response = await request('/api/v1/upload', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${userJwt}`, 'X-Project-Id': projectId },
+    body: formData,
+  });
+  return extractMessage(response) || 'File saved.';
+}
+
+export async function chat(userJwt: string, projectId: string, message: string, history: ChatTurn[]) {
+  const response = await request<{ reply: string }>('/api/v1/chat', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${developerApiKey}`,
+      Authorization: `Bearer ${userJwt}`,
+      'X-Project-Id': projectId,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, history }),
   });
+  return { reply: response.reply, sources: extractSources(response) };
+}
+
+export async function forgotPassword(email: string): Promise<string> {
+  const response = await request('/api/auth/forgot-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  return extractMessage(response) || 'Check your email for a link to reset your password.';
+}
+
+export async function resetPassword(session: Session, password: string): Promise<string> {
+  const response = await request('/api/auth/reset-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      access_token: session.accessToken,
+      refresh_token: session.refreshToken ?? '',
+      password,
+    }),
+  });
+  return extractMessage(response) || 'Your password has been changed. Please log in.';
 }
