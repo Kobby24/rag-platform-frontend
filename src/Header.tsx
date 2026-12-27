@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { LogOut, Menu, Sparkles, X } from 'lucide-react';
+import { LogOut, Menu, X } from 'lucide-react';
 import { MouseEvent, useEffect, useRef, useState } from 'react';
 
 const navItems = [
@@ -44,9 +44,7 @@ export function Header({ signedIn, onAuth, onSignOut }: HeaderProps) {
             className="flex items-center gap-3 pressable hover:opacity-90"
             onClick={() => window.scrollTo({ top: 0 })}
           >
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-teal/20 text-teal-light shadow-glow">
-              <Sparkles className="h-5 w-5" />
-            </div>
+            <img src="/favicon.svg" alt="" className="h-10 w-10" />
             <div className="text-left">
               <div className="text-sm font-semibold uppercase tracking-[0.08em] text-slate-400">RAG-as-a-Service</div>
               <div className="text-xs text-slate-400">Developer platform</div>
