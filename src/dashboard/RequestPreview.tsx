@@ -35,8 +35,8 @@ export function RequestPreview({ message, addToast }: { message: string; addToas
           Copy
         </button>
       </div>
-      <pre className="mt-5 overflow-auto rounded-[1.5rem] border border-white/10 bg-black/70 p-5 font-mono text-sm leading-7 text-slate-200">{curl}</pre>
-      <p className="mt-4 text-sm leading-6 text-slate-400">
+      <pre className="mt-5 overflow-auto rounded-[1.5rem] border border-white/10 bg-black/70 p-5 font-mono text-sm leading-relaxed text-slate-200">{curl}</pre>
+      <p className="mt-4 text-sm leading-relaxed text-slate-400">
         Use the key you saved when you created the project. Call the API from your server, not from a web page, so nobody can read the key.
       </p>
     </div>
