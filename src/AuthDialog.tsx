@@ -40,7 +40,7 @@ export function AuthDialog({ open, trigger, ...form }: AuthFormProps & { open: b
             <Sparkles className="h-4 w-4 text-amber" /> Secure developer onboarding
           </div>
           <h3 className="mt-6 text-4xl font-black tracking-tight text-white">Launch a clean RAG product stack in one flow.</h3>
-          <p className="mt-4 text-base leading-8 text-slate-400">
+          <p className="mt-4 text-base leading-relaxed text-slate-400">
             Create an account, then generate an API key for each project from your dashboard.
           </p>
           <div className="mt-8 space-y-3 text-sm text-slate-300">
@@ -150,10 +150,10 @@ function AuthForm({
 
       <div role="status">
         {notice ? (
-          <div className="mt-6 rounded-2xl border border-teal/40 bg-teal/10 px-4 py-3 text-sm leading-6 text-teal-light">{notice}</div>
+          <div className="mt-6 rounded-2xl border border-teal/40 bg-teal/10 px-4 py-3 text-sm leading-relaxed text-teal-light">{notice}</div>
         ) : null}
       </div>
-      {mode === 'forgot' ? <p className="mt-4 leading-7 text-slate-300">Enter your email and we will send you a link.</p> : null}
+      {mode === 'forgot' ? <p className="mt-4 leading-relaxed text-slate-300">Enter your email and we will send you a link.</p> : null}
 
       <form onSubmit={submit} noValidate className="mt-6 space-y-4">
         {needsEmail ? (
@@ -214,7 +214,7 @@ function AuthForm({
       </form>
 
       {failure ? (
-        <div role="alert" className="mt-4 rounded-2xl border border-coral/30 bg-coral/10 px-4 py-3 text-sm leading-7 text-coral">
+        <div role="alert" className="mt-4 rounded-2xl border border-coral/30 bg-coral/10 px-4 py-3 text-sm leading-relaxed text-coral">
           {failure}
         </div>
       ) : null}
@@ -230,7 +230,7 @@ function AuthForm({
         </button>
       ) : null}
       {mode === 'signup' ? (
-        <p className="mt-4 text-sm leading-6 text-slate-400">
+        <p className="mt-4 text-sm leading-relaxed text-slate-400">
           By creating an account you agree to the{' '}
           <a href="/terms.html" target="_blank" rel="noopener" className="text-teal-light underline">
             terms
