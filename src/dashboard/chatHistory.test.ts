@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { toHistory } from './chatHistory';
+import { emptyChat, isWaiting, toHistory } from './chatHistory';
 
 test('leaves out questions that failed or are still waiting', () => {
   const history = toHistory([
@@ -19,4 +19,12 @@ test('stays within the limits the server accepts', () => {
   expect(history).toHaveLength(10);
   expect(history[0]).toEqual({ role: 'user', content: 'q4' });
   expect(Math.max(...history.map((turn) => turn.content.length))).toBe(8000);
+});
+
+test('a chat waits only while its last question has no answer or error', () => {
+  const chat = (last: object) => ({ exchanges: [{ id: 1, question: 'one', reply: 'first' }, { id: 2, question: 'two', ...last }], cleared: null });
+  expect(isWaiting(emptyChat)).toBe(false);
+  expect(isWaiting(chat({}))).toBe(true);
+  expect(isWaiting(chat({ reply: '' }))).toBe(false);
+  expect(isWaiting(chat({ error: 'busy' }))).toBe(false);
 });
