@@ -1,12 +1,11 @@
 import { motion } from 'framer-motion';
-import { Database } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import * as api from '../api';
 import { Confirmation, ConfirmDialog } from '../ConfirmDialog';
 import { ACTIVE_PROJECT } from '../session';
 import { errorMessage } from '../ui';
 import { ChatCard } from './ChatCard';
-import { CreateProjectCard } from './CreateProjectCard';
+import { Chat, emptyChat } from './chatHistory';
 import { FilesCard } from './FilesCard';
 import { NewKeyDialog } from './NewKeyDialog';
 import { ProjectList, ProjectsStatus } from './ProjectList';
@@ -28,6 +27,9 @@ export function Dashboard({ onExpired, addToast }: { onExpired: () => void; addT
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [chatInput, setChatInput] = useState('');
+  // One chat per project, kept while the dashboard is open. A late reply joins its own project's chat.
+  const [chats, setChats] = useState<Record<string, Chat>>({});
+  const newButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const run = useRun(() => {
     // Close these first, so that they do not get in the way of the login dialog.
@@ -37,7 +39,6 @@ export function Dashboard({ onExpired, addToast }: { onExpired: () => void; addT
   });
 
   const active = projects.find((item) => item.id === chosenId) ?? projects[0] ?? null;
-  const cardKey = active?.id ?? 'none';
 
   const loadProjects = useCallback(async () => {
     setStatus('loading');
@@ -54,6 +55,9 @@ export function Dashboard({ onExpired, addToast }: { onExpired: () => void; addT
     OLD_KEY_STORAGE.forEach((name) => localStorage.removeItem(name));
     void loadProjects();
   }, [loadProjects]);
+
+  const updateChat = (id: string, update: (chat: Chat) => Chat) =>
+    setChats((current) => ({ ...current, [id]: update(current[id] ?? emptyChat) }));
 
   const choose = (id: string) => {
     localStorage.setItem(ACTIVE_PROJECT, id);
@@ -92,50 +96,45 @@ export function Dashboard({ onExpired, addToast }: { onExpired: () => void; addT
 
   return (
     <motion.main
+      tabIndex={-1}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -10 }}
-      className="mx-auto max-w-7xl px-4 pb-24 pt-8 sm:px-6 lg:px-8 lg:pt-10"
+      className="mx-auto max-w-7xl px-4 pb-24 pt-6 outline-none sm:px-6 lg:px-8"
     >
-      <section className="mb-8 max-w-4xl">
-        <div className="inline-flex items-center gap-2 rounded-full border border-teal/20 bg-teal/10 px-4 py-2 text-sm text-teal-light shadow-glow">
-          <Database className="h-4 w-4" /> Developer dashboard
-        </div>
-        <h1 className="mt-5 text-4xl font-black tracking-tight text-white sm:text-5xl">Manage projects, add files, and test your RAG API.</h1>
-        <p className="mt-4 max-w-2xl text-lg leading-8 text-slate-400">
-          Each project has its own files and API key. Files and chat below use the project marked “In use”.
-        </p>
-      </section>
+      <ProjectList
+        projects={projects}
+        status={status}
+        error={loadError}
+        active={active}
+        run={run}
+        newButtonRef={newButtonRef}
+        onRetry={() => void loadProjects()}
+        onUse={choose}
+        onCreated={(project) => {
+          setProjects((current) => [{ id: project.id, name: project.name }, ...current]);
+          choose(project.id);
+          setNewKey({ project, trigger: newButtonRef.current });
+        }}
+        onReplaceKey={confirmReplaceKey}
+        onDelete={confirmDelete}
+      />
 
-      <section className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-        <div className="space-y-5">
-          <CreateProjectCard
-            run={run}
-            onCreated={(project, trigger) => {
-              setProjects((current) => [{ id: project.id, name: project.name }, ...current]);
-              setStatus('ready');
-              choose(project.id);
-              setNewKey({ project, trigger });
-            }}
-          />
-          <ProjectList
-            projects={projects}
-            status={status}
-            error={loadError}
-            activeId={active?.id ?? null}
-            onRetry={() => void loadProjects()}
-            onUse={choose}
-            onReplaceKey={confirmReplaceKey}
-            onDelete={confirmDelete}
-          />
-        </div>
-        {/* The keys give each project a fresh file list and chat. */}
-        <div className="space-y-5">
-          <FilesCard key={`files-${cardKey}`} project={active} run={run} onConfirm={confirm} />
-          <ChatCard key={`chat-${cardKey}`} project={active} run={run} input={chatInput} onInput={setChatInput} />
-          <RequestPreview message={chatInput} addToast={addToast} />
-        </div>
+      <section className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+        {/* The key gives each project a fresh file list. */}
+        <FilesCard key={active?.id ?? 'none'} project={active} run={run} onConfirm={confirm} />
+        <ChatCard
+          project={active}
+          run={run}
+          chat={(active && chats[active.id]) ?? emptyChat}
+          onChat={(update) => active && updateChat(active.id, update)}
+          input={chatInput}
+          onInput={setChatInput}
+        />
       </section>
+      <div className="mt-5">
+        <RequestPreview message={chatInput} addToast={addToast} />
+      </div>
 
       <ConfirmDialog open={confirmOpen} confirmation={confirmation} onClose={() => setConfirmOpen(false)} />
       <NewKeyDialog project={newKey?.project ?? null} trigger={newKey?.trigger ?? null} onClose={() => setNewKey(null)} />
