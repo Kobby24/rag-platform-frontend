@@ -35,7 +35,7 @@ export function NewKeyDialog({ project, trigger, onClose }: NewKeyDialogProps) {
       <h2 id="new-key-title" className="break-words text-2xl font-bold text-white">
         Save the key for {project?.name}
       </h2>
-      <p className="mt-3 leading-7 text-slate-300">
+      <p className="mt-3 leading-relaxed text-slate-300">
         This is the only time the key is shown, because we do not keep a readable copy. Store it somewhere safe. If you lose it, replace it from your
         project list.
       </p>
