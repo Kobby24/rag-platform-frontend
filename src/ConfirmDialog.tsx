@@ -7,6 +7,8 @@ export type Confirmation = {
   body: string;
   action: string;
   trigger: HTMLElement;
+  /** Gets focus afterwards if the trigger has gone. */
+  fallback?: HTMLElement | null;
   /** May return something to do once this dialog has closed, such as opening another. */
   onConfirm: () => Promise<void | (() => void)>;
 };
@@ -46,13 +48,14 @@ export function ConfirmDialog({ open, confirmation, onClose }: ConfirmDialogProp
       onClose={close}
       labelledBy="confirm-title"
       trigger={confirmation?.trigger ?? null}
+      fallback={confirmation?.fallback}
       initialFocusRef={cancelRef}
       className={`${dialogPanel} max-w-md p-6 sm:p-8`}
     >
       <h2 id="confirm-title" className="break-words text-2xl font-bold text-white">
         {confirmation?.title}
       </h2>
-      <p className="mt-3 leading-7 text-slate-300">{confirmation?.body}</p>
+      <p className="mt-3 leading-relaxed text-slate-300">{confirmation?.body}</p>
       {error ? (
         <p role="alert" className="mt-4 text-sm text-coral">
           {error}
