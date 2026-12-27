@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { ArrowRight, ChevronRight, Code2, KeyRound, Layers3, MessageSquareCode, MonitorSmartphone, ShieldCheck, Sparkles, UploadCloud } from 'lucide-react';
+import { ArrowRight, ChevronRight, Code2, KeyRound, Layers3, MessageSquareCode, MonitorSmartphone, ShieldCheck, UploadCloud } from 'lucide-react';
 import { useState } from 'react';
 import { spring } from './ui';
 
@@ -138,7 +138,7 @@ Authorization: Bearer YOUR_KEY
               <motion.div initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.3 }}>
                 <div className="max-w-2xl">
                   <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm text-slate-300">
-                    <Sparkles className="h-4 w-4 text-amber" /> How it works
+                    <img src="/favicon.svg" alt="" className="h-4 w-4" /> How it works
                   </div>
                   <h2 className="mt-5 text-3xl font-bold tracking-tight text-white sm:text-4xl">From raw knowledge to a secure chat API in three steps.</h2>
                   <p className="mt-4 text-lg leading-relaxed text-slate-400">
