@@ -8,6 +8,8 @@ type DialogProps = {
   labelledBy: string;
   /** Element that opened the dialog: the panel grows from it and focus returns to it. */
   trigger: HTMLElement | null;
+  /** Gets focus if the trigger has gone, such as a button in a deleted row. */
+  fallback?: HTMLElement | null;
   initialFocusRef: RefObject<HTMLElement>;
   className: string;
   children: ReactNode;
@@ -23,9 +25,11 @@ function originFrom(trigger: HTMLElement | null) {
   return `calc(50% + ${dx}px) calc(50% + ${dy}px)`;
 }
 
-export function Dialog({ open, onClose, labelledBy, trigger, initialFocusRef, className, children }: DialogProps) {
+export function Dialog({ open, onClose, labelledBy, trigger, fallback, initialFocusRef, className, children }: DialogProps) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const fallbackRef = useRef(fallback);
+  fallbackRef.current = fallback;
   const originRef = useRef('50% 50%');
   const wasOpenRef = useRef(false);
   if (open && !wasOpenRef.current) originRef.current = originFrom(trigger);
@@ -53,7 +57,8 @@ export function Dialog({ open, onClose, labelledBy, trigger, initialFocusRef, cl
       body.style.overflow = previous.overflow;
       body.style.paddingRight = previous.paddingRight;
       background?.removeAttribute('inert');
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      const next = [trigger, fallbackRef.current].find((element) => element?.isConnected);
+      (next ?? document.querySelector('main'))?.focus({ preventScroll: true });
     };
   }, [open, trigger, initialFocusRef]);
 
